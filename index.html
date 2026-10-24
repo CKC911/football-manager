@@ -252,6 +252,23 @@
 <div class="toast" id="toast"></div>
 
 <script>
+/* ============ 全局错误捕获（提前到脚本最前，启动阶段的错也能显示） ============ */
+window.__bootErr = [];
+window.addEventListener('error', function (e) {
+  const msg = (e.message || e.error || '未知错误') + (e.lineno ? '（第 ' + e.lineno + ' 行）' : '');
+  window.__bootErr.push(msg);
+  try {
+    const bar = document.getElementById('errBar');
+    if (bar) { bar.style.display = 'block'; bar.textContent = '⚠ 运行出错：' + msg + '　截图发开发者即可定位'; }
+  } catch (x) {}
+});
+window.addEventListener('unhandledrejection', function (e) {
+  try {
+    const bar = document.getElementById('errBar');
+    if (bar) { bar.style.display = 'block'; bar.textContent = '⚠ 运行出错：' + ((e.reason && e.reason.message) || e.reason || 'Promise 异常'); }
+  } catch (x) {}
+});
+
 /* ============ 工具 ============ */
 const $ = s => document.querySelector(s);
 const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
@@ -2919,25 +2936,29 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 });
 
 /* ============ 启动 ============ */
-S = loadState();
-if(!S){ S = newState(); save(); }
-if(S.teams.length === 0){
-  S.teams.push({ id: uid(), name: '我的球队', owner: '', tactic: 'balance', players: genSquad() });
-  save();
-}
-normalizeCareer();
-renderTeams();
-renderCareer();
-showView(S.career ? 'career' : 'teams');
-
-/* ============ 兜底：任何未捕获错误都显示出来，方便排查 ============ */
-window.addEventListener('error', function (e) {
-  const bar = document.getElementById('errBar');
-  if (!bar) return;
-  bar.style.display = 'block';
-  bar.textContent = '⚠ 运行出错：' + (e.message || e.error || '未知错误') +
-    (e.lineno ? '（第 ' + e.lineno + ' 行）' : '') + '　截图发给开发者即可定位';
-});
+(function boot(){
+  try {
+    S = loadState();
+    if(!S){ S = newState(); save(); }
+    if(S.teams.length === 0){
+      S.teams.push({ id: uid(), name: '我的球队', owner: '', tactic: 'balance', players: genSquad() });
+      save();
+    }
+    try { normalizeCareer(); } catch(e){ console.warn('normalizeCareer 失败', e); }
+    try { renderTeams(); } catch(e){ console.warn('renderTeams 失败', e); }
+    try { renderCareer(); } catch(e){ console.warn('renderCareer 失败', e); }
+  } catch(e) {
+    try { S = newState(); save(); } catch(x) {}
+    try { renderTeams(); } catch(x) {}
+  }
+  // 无论上面哪一步出错，都保证视图能显示、导航能用
+  try { showView(S && S.career ? 'career' : 'teams'); } catch(e) {}
+  // 启动阶段若有错误，强制显示错误条
+  if(window.__bootErr && window.__bootErr.length){
+    const bar = document.getElementById('errBar');
+    if(bar){ bar.style.display = 'block'; bar.textContent = '⚠ 运行出错：' + window.__bootErr.join(' ｜ '); }
+  }
+})();
 </script>
 <div id="errBar"></div>
 </body>
