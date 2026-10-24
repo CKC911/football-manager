@@ -429,6 +429,43 @@ function genSquad(){
 const KEY = 'lvying-manager-v4';
 let S = null;
 
+/* ============ 安全存储层 ============
+   预览面板用 iframe sandbox 且未加 allow-same-origin 时，访问 localStorage 会抛
+   SecurityError，导致启动即报错、点击无响应。这里做降级：localStorage 不可用则退回
+   内存存储（游戏可正常玩，仅刷新后不保留存档），并给出一次性提示。 */
+const Storage = (function () {
+  let mem = {};                 // 内存兜底
+  let usable = null;            // null=未探测，true=可用，false=不可用
+  function probe() {
+    if (usable !== null) return usable;
+    try {
+      const t = '__wb_probe__';
+      window.localStorage.setItem(t, '1');
+      window.localStorage.removeItem(t);
+      usable = true;
+    } catch (e) {
+      usable = false;
+      // 沙箱环境提示一次
+      try {
+        setTimeout(function () {
+          const bar = document.getElementById('errBar');
+          if (bar) {
+            bar.style.display = 'block';
+            bar.textContent = 'ℹ 当前预览环境无法保存存档（沙箱限制），游戏可正常游玩，但刷新后进度会清空。下载文件到本地用浏览器打开即可正常存档。';
+          }
+        }, 300);
+      } catch (x) {}
+    }
+    return usable;
+  }
+  return {
+    ok: function () { return probe(); },
+    get: function (k) { return probe() ? window.localStorage.getItem(k) : (k in mem ? mem[k] : null); },
+    set: function (k, v) { if (probe()) window.localStorage.setItem(k, v); else mem[k] = v; },
+    del: function (k) { if (probe()) window.localStorage.removeItem(k); else delete mem[k]; }
+  };
+})();
+
 /* ============ 存档兼容：补齐转会市场与球员 id ============ */
 function normalizeCareer(){
   const c = S && S.career;
@@ -441,11 +478,11 @@ function normalizeCareer(){
 
 function newState(){ return { version: 4, teams: [], matches: [], career: null }; }
 
-function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
+function save(){ Storage.set(KEY, JSON.stringify(S)); }
 function loadState(){
   try {
-    let raw = localStorage.getItem(KEY);
-    if(!raw) raw = localStorage.getItem('lvying-manager-v3');
+    let raw = Storage.get(KEY);
+    if(!raw) raw = Storage.get('lvying-manager-v3');
     if(raw){
       const s = JSON.parse(raw);
       if(s && Array.isArray(s.teams) && Array.isArray(s.matches)){
@@ -453,7 +490,7 @@ function loadState(){
       }
     }
     // 从 v1 老存档迁移
-    const old = localStorage.getItem('lvying-manager-v1');
+    const old = Storage.get('lvying-manager-v1');
     if(old){
       const o = JSON.parse(old);
       if(o && o.my && Array.isArray(o.my.players)){
