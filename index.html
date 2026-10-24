@@ -52,7 +52,8 @@
   .pitch-hud .sc { font-size: 22px; font-weight: bold; color: var(--gold); letter-spacing: 1px; text-align:center; line-height:1.15; }
   .pitch-hud .clock { font-size: 11px; color: var(--dim); font-weight: normal; letter-spacing: 0; }
   .pitch-wrap { background: #0b1a11; padding: 6px; }
-  #pitchCanvas { display:block; width:100%; height:auto; border-radius: 6px; background: var(--pitch); max-height: 52vh; object-fit: contain; }
+  #pitchCanvas { display:block; width:100%; height:auto; border-radius: 6px; background: var(--pitch); }
+  .pitch-stat { padding: 4px 12px 6px; font-size: 10px; color: var(--dim); background: var(--card); letter-spacing: .3px; }
   .pitch-ctrl { display:flex; gap:8px; padding: 9px 12px; background: var(--card); border-bottom: 1px solid var(--line2); position: sticky; top: 0; z-index: 5; }
   .pitch-ctrl button { flex:1; min-height: 42px; padding:8px 4px; background: var(--card2); border:1px solid var(--line2); color: var(--ink); border-radius:6px; font-size:12px; cursor:pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   .pitch-ctrl button:active { background: var(--pitch-d); }
@@ -60,6 +61,19 @@
   #pitchNotice { display:none; padding: 7px 12px; background: rgba(226,85,85,.16); color: #ffb3b3; border-bottom: 1px solid rgba(226,85,85,.35); font-size: 11px; line-height: 1.4; }
   .modal .btn.stick { position: sticky; bottom: 0; margin: 0; border-radius: 0 0 12px 12px; z-index: 5; }
   .modal { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+  /* 矮窗口（预览面板/手机横屏）：让球场整块缩到可见范围内，而不是被挤到折叠线以下 */
+  @media (max-height: 780px) {
+    .modal.wide { max-height: 96vh; }
+    .pitch-hud { padding: 6px 12px; }
+    .pitch-hud .sc { font-size: 18px; }
+    .pitch-ctrl { padding: 6px 10px; gap: 6px; }
+    .pitch-ctrl button { min-height: 36px; font-size: 11px; }
+    .pitch-wrap { padding: 4px; }
+    #pitchCanvas { max-height: max(120px, calc(100vh - 250px)); object-fit: contain; background: #0b1a11; }
+    #matchEvents { max-height: 84px; }
+    .modal h3 { padding: 9px 14px; font-size: 14px; }
+  }
   #matchEvents { max-height: 130px; }
   .credit { text-align:center; color: var(--dim); font-size: 11px; padding: 14px 0; }
   #errBar { display:none; position: fixed; left:0; right:0; bottom:0; z-index: 9999; background:#7a1f1f; color:#fff; font-size: 11px; line-height: 1.5; padding: 8px 12px; max-height: 26vh; overflow:auto; }
@@ -183,6 +197,7 @@
     </div>
     <div id="pitchNotice"></div>
     <div class="pitch-wrap"><canvas id="pitchCanvas" width="720" height="450"></canvas></div>
+    <div class="pitch-stat" id="pitchStat">画面准备中…</div>
     <div class="events" id="matchEvents"></div>
     <button class="btn stick" id="closeMatch">继续</button>
   </div>
@@ -969,40 +984,44 @@ const PITCH = (() => {
 
   function render3D() {
     const a = A;
-    // 相机跟随
-    const tX = 52.5 + (XW(a.ball.x) - 52.5) * 0.62;
-    const tZ = CAMTZ + ZW(a.ball.y) * 0.40;
-    const kk = a.camK;
-    a.camX += (tX - a.camX) * kk;
-    a.camZ += (tZ - a.camZ) * kk;
-    const wantZoom = a.goalT > 0 ? 0.88 : 1;
-    a.zoom += (wantZoom - a.zoom) * Math.min(1, kk * 3);
+    // 相机跟随（单独兜底：相机算错也不该让整个 3D 消失）
+    softDraw(() => {
+      const tX = 52.5 + (XW(a.ball.x) - 52.5) * 0.62;
+      const tZ = CAMTZ + ZW(a.ball.y) * 0.40;
+      const kk = a.camK;
+      a.camX += (tX - a.camX) * kk;
+      a.camZ += (tZ - a.camZ) * kk;
+      const wantZoom = a.goalT > 0 ? 0.88 : 1;
+      a.zoom += (wantZoom - a.zoom) * Math.min(1, kk * 3);
+      setCam([a.camX, CAMH * a.zoom, a.camZ + CAMD * a.zoom], [a.camX, 0, a.camZ]);
+    }, 'camera');
 
-    setCam([a.camX, CAMH * a.zoom, a.camZ + CAMD * a.zoom], [a.camX, 0, a.camZ]);
+    // 分层绘制：某层出错只跳过这一层，其余照常画出来
+    softDraw(drawSky3D, 'sky');
+    softDraw(drawPitch3D, 'pitch');
 
-    drawSky3D();
-    drawPitch3D();
+    softDraw(() => {
+      const list = [];
+      const g0 = pp(0, 1, 0), g1 = pp(PL, 1, 0);
+      if (g0) list.push({ d: g0.d, t: 0, x: 0, dir: -1 });
+      if (g1) list.push({ d: g1.d, t: 0, x: PL, dir: 1 });
+      a.players.forEach(p => {
+        const base = pp(XW(p.x), 0, ZW(p.y));
+        if (base) list.push({ d: base.d, t: 1, p: p, base: base });
+      });
+      const bp = pp(XW(a.ball.x), (a.ball.h || 0) + 0.12, ZW(a.ball.y));
+      if (bp) list.push({ d: bp.d, t: 2 });
 
-    // 深度排序绘制
-    const list = [];
-    const g0 = pp(0, 1, 0), g1 = pp(PL, 1, 0);
-    if (g0) list.push({ d: g0.d, t: 0, x: 0, dir: -1 });
-    if (g1) list.push({ d: g1.d, t: 0, x: PL, dir: 1 });
-    a.players.forEach(p => {
-      const base = pp(XW(p.x), 0, ZW(p.y));
-      if (base) list.push({ d: base.d, t: 1, p: p, base: base });
-    });
-    const bp = pp(XW(a.ball.x), (a.ball.h || 0) + 0.12, ZW(a.ball.y));
-    if (bp) list.push({ d: bp.d, t: 2 });
+      list.sort((u, v) => v.d - u.d);
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        if (it.t === 0) softDraw(() => drawGoal3D(it.x, it.dir), 'goal');
+        else if (it.t === 1) softDraw(() => drawPlayer3D(it.p, it.base), 'player');
+        else softDraw(drawBall3D, 'ball');
+      }
+    }, 'objects');
 
-    list.sort((u, v) => v.d - u.d);
-    for (let i = 0; i < list.length; i++) {
-      const it = list[i];
-      if (it.t === 0) drawGoal3D(it.x, it.dir);
-      else if (it.t === 1) drawPlayer3D(it.p, it.base);
-      else drawBall3D();
-    }
-    drawFog3D();
+    softDraw(drawFog3D, 'fog');
   }
 
   /* ---------- 进球横幅（两视角通用） ---------- */
@@ -1027,7 +1046,32 @@ const PITCH = (() => {
     ctx.restore();
   }
 
-  let renderFails = 0;
+  let renderFails = 0, lastErr = '', drawnFrames = 0, statT0 = 0, statN = 0;
+
+  /* 单层绘制兜底：某一层出错只记下原因，不让整幅画面消失 */
+  function softDraw(fn, tag) {
+    try { fn(); } catch (e) {
+      lastErr = tag + ' 层出错：' + ((e && e.message) || e);
+      if (typeof window !== 'undefined') window.__pitchErr = lastErr;
+    }
+  }
+
+  function updateStat(ts) {
+    const el = document.getElementById('pitchStat');
+    if (!el) return;
+    if (!statT0) { statT0 = ts; statN = 0; return; }
+    statN++;
+    if (ts - statT0 < 500) return;
+    const fps = statN * 1000 / (ts - statT0);
+    statT0 = ts; statN = 0;
+    let t = (mode3d ? '3D 转播' : '俯视') + ' · ' + Math.round(CW) + '×' + Math.round(CH) +
+      ' @' + dpr + 'x · ' + Math.round(fps) + 'fps · 已绘制 ' + drawnFrames + ' 帧';
+    if (lastErr) t += ' · ⚠ ' + lastErr;
+    if (!fps) t = (mode3d ? '3D 转播' : '俯视') + ' · 画面未刷新（浏览器可能禁止了动画）';
+    el.textContent = t;
+    el.style.color = lastErr ? '#ffb3b3' : 'var(--dim)';
+  }
+
   function render() {
     // 渲染层任何异常都不能影响操作：3D 挂了自动降级为俯视，彻底挂了就停下画面
     if (renderFails > 30) return;
@@ -1036,16 +1080,19 @@ const PITCH = (() => {
       if (mode3d) render3D(); else render2D();
       if (A.goalT > 0) drawGoalBanner();
       renderFails = 0;
+      drawnFrames++;
     } catch (err) {
       renderFails++;
+      lastErr = '整帧渲染出错：' + ((err && err.message) || err);
+      if (typeof window !== 'undefined') window.__pitchErr = lastErr;
       if (mode3d) {
         mode3d = false;
         const vb = $('#viewBtn');
         if (vb) { vb.textContent = '🗺 俯视'; vb.title = '3D 渲染不可用，已自动切换'; }
-        notify('3D 画面渲染失败，已切换为俯视视角');
+        notify('3D 画面出错，已切到俯视（' + ((err && err.message) || err) + '）');
         try { ctx.clearRect(0, 0, CW, CH); render2D(); renderFails = 0; } catch (e2) { /* 交给下一帧 */ }
       } else if (renderFails === 3) {
-        notify('画面渲染出错：' + (err && err.message ? err.message : err));
+        notify('画面渲染出错：' + ((err && err.message) || err));
       }
     }
   }
@@ -1217,6 +1264,7 @@ const PITCH = (() => {
     A.last = ts;
     try { update(dt); } catch (e) { /* 模拟层异常不中断播放 */ }
     render();
+    updateStat(ts);
     raf = A && !A.done ? requestAnimationFrame(frame) : null;
   }
 
@@ -1225,10 +1273,26 @@ const PITCH = (() => {
     stop();
     cv = $('#pitchCanvas');
     if (!cv) return;
+    renderFails = 0; lastErr = ''; drawnFrames = 0; statT0 = 0; statN = 0;
+    if (typeof window !== 'undefined') window.__pitchErr = '';
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    cv.width = CW * dpr; cv.height = CH * dpr;
-    ctx = cv.getContext('2d');
+    // 画布按 dpr 放大；万一显存/内存不足拿不到上下文，就逐级降分辨率重试
+    const tries = [dpr, 1, 0.75, 0.5];
+    ctx = null;
+    for (let i = 0; i < tries.length; i++) {
+      const s = tries[i];
+      cv.width = Math.max(1, Math.round(CW * s));
+      cv.height = Math.max(1, Math.round(CH * s));
+      const c = cv.getContext('2d');
+      if (c) { ctx = c; dpr = s; break; }
+    }
+    if (!ctx) throw new Error('浏览器没有提供 2D 画布（可能显存不足或被禁用）');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const stat = document.getElementById('pitchStat');
+    if (stat) {
+      stat.style.color = 'var(--dim)';
+      stat.textContent = (mode3d ? '3D 转播' : '俯视') + ' · ' + CW + '×' + CH + ' @' + dpr + 'x · 初始化…';
+    }
 
     const hxi = (res.hxi && res.hxi.length) ? res.hxi : pickStartingXI(home.players || []);
     const axi = (res.axi && res.axi.length) ? res.axi : pickStartingXI(away.players || []);
@@ -1256,6 +1320,7 @@ const PITCH = (() => {
     $('#speedBtn').textContent = '速度 1x';
     $('#skipBtn').disabled = false;
     $('#closeMatch').textContent = '继续';
+    mode3d = true; // 每场都从 3D 开始，上一场自动降级不延续
     const vb = $('#viewBtn');
     if (vb) vb.textContent = mode3d ? '🎥 3D 转播' : '🗺 俯视';
 
@@ -1575,6 +1640,8 @@ function openMatch(home, away, res, onClose){
   } catch (err) {
     // 动画引擎起不来：至少让用户能看到比分结果，并且按钮仍可用
     notify('比赛画面启动失败（' + (err && err.message ? err.message : err) + '），可直接按「继续」看结果');
+    const st = document.getElementById('pitchStat');
+    if (st) { st.style.color = '#ffb3b3'; st.textContent = '画面不可用：' + (err && err.message ? err.message : err); }
     ['#viewBtn', '#speedBtn', '#skipBtn'].forEach(s => { const b = $(s); if (b) b.disabled = true; });
     $('#hudHome').textContent = home.name;
     $('#hudAway').textContent = away.name;
