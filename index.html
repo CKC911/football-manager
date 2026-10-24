@@ -91,6 +91,29 @@
   .vs-select select { flex:1; background: var(--bg); border: 1px solid var(--line2); color: var(--ink); padding: 10px 8px; border-radius: 6px; font-size: 13px; font-family: inherit; }
   .hist-win { color: #6abf69; } .hist-lose { color: var(--red); } .hist-draw { color: var(--gold); }
   .tag { display:inline-block; font-size:10px; padding: 1px 6px; border-radius: 3px; background: var(--bg); color: var(--dim); margin-left: 4px; }
+
+  /* ===== 生涯模式 ===== */
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .standings { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+  .standings th { color: var(--dim); font-weight: normal; padding: 6px 3px; border-bottom: 1px solid var(--line2); text-align: center; }
+  .standings td { padding: 6px 3px; border-bottom: 1px dashed var(--line2); text-align: center; }
+  .standings td.name { text-align: left; max-width: 128px; overflow: hidden; text-overflow: ellipsis; }
+  .standings tr.me { background: rgba(244,197,66,.10); }
+  .standings tr.me td.name { color: var(--gold); font-weight: bold; }
+  .rank1 { color: var(--gold); font-weight: bold; }
+  .rank2 { color: #cfd8dc; }
+  .rank3 { color: #c98d5a; }
+  .badge { display: inline-block; font-size: 9px; padding: 1px 4px; border-radius: 3px; background: var(--pitch-d); color: #fff; margin-left: 3px; }
+  .fixture-row { display: flex; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line2); font-size: 12px; }
+  .fixture-row:last-child { border-bottom: none; }
+  .round-head { font-size: 11px; color: var(--gold); margin: 10px 0 2px; }
+  .stat-box { flex: 1; background: var(--card2); border-radius: 8px; padding: 9px 10px; }
+  .stat-box .lbl { font-size: 11px; color: var(--dim); }
+  .stat-box .val { font-size: 20px; font-weight: bold; line-height: 1.25; }
+  .scorer { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed var(--line2); font-size: 12px; }
+  .scorer:last-child { border-bottom: none; }
+  .next-match { background: var(--card2); border-radius: 8px; padding: 12px; margin-bottom: 8px; }
+  .next-match .vs-line { font-size: 16px; font-weight: bold; margin-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -104,17 +127,20 @@
   </header>
 
   <nav>
+    <button data-tab="career">生涯</button>
     <button data-tab="teams" class="active">我的球队</button>
     <button data-tab="presets">强队库</button>
     <button data-tab="battle">对战</button>
     <button data-tab="history">战绩</button>
   </nav>
 
+  <div id="view-career" class="view" style="display:none"></div>
   <div id="view-teams" class="view"></div>
   <div id="view-presets" class="view" style="display:none"></div>
   <div id="view-battle" class="view" style="display:none"></div>
   <div id="view-history" class="view" style="display:none"></div>
   <div id="view-editteam" class="view" style="display:none"></div>
+  <div id="view-careersquad" class="view" style="display:none"></div>
 
   <div class="credit">制作 · 鸣谢 <a href="https://github.com/CKC911" target="_blank" rel="noopener">CKC911</a> × WorkBuddy</div>
 </div>
@@ -172,6 +198,17 @@
   </div>
 </div>
 
+<div class="modal-bg" id="seasonModal">
+  <div class="modal">
+    <h3 id="seasonTitle">赛季结束</h3>
+    <div id="seasonBody" style="padding:14px 16px;font-size:13px;line-height:1.75"></div>
+    <div class="squad-act" style="padding:0 16px 16px; margin:0;">
+      <button id="closeSeason">先看看</button>
+      <button class="primary" id="nextSeason">进入下赛季</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -180,6 +217,17 @@ const $ = s => document.querySelector(s);
 const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/* ============ 轻提示 ============ */
+let toastT = null;
+function toast(msg){
+  const t = $('#toast');
+  if(!t) return;
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), 1800);
+}
 
 /* ============ 预设强队库（真实球员） ============ */
 const P = (name, num, pos, atk, def, gk, sta) => ({ name, num, pos, atk, def, gk, sta, inj: 0 });
@@ -321,18 +369,21 @@ function genSquad(){
 }
 
 /* ============ 状态 ============ */
-const KEY = 'lvying-manager-v3';
+const KEY = 'lvying-manager-v4';
 let S = null;
 
-function newState(){ return { version: 3, teams: [], matches: [] }; }
+function newState(){ return { version: 4, teams: [], matches: [], career: null }; }
 
 function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
 function loadState(){
   try {
-    const raw = localStorage.getItem(KEY);
+    let raw = localStorage.getItem(KEY);
+    if(!raw) raw = localStorage.getItem('lvying-manager-v3');
     if(raw){
       const s = JSON.parse(raw);
-      if(s && s.version === 3 && Array.isArray(s.teams) && Array.isArray(s.matches)) return s;
+      if(s && Array.isArray(s.teams) && Array.isArray(s.matches)){
+        return { version: 4, teams: s.teams, matches: s.matches, career: s.career || null };
+      }
     }
     // 从 v1 老存档迁移
     const old = localStorage.getItem('lvying-manager-v1');
@@ -416,12 +467,12 @@ function simulateMatch(home, away){
     if(Math.random() < hc){
       hs++;
       const sc = pick(hSc.length ? hSc : hxi.length ? hxi : [{name:'球员'}]);
-      events.push({ min, side:'home', text:`${sc.name}（${home.name}）破门！` });
+      events.push({ min, side:'home', who: sc.name, text:`${sc.name}（${home.name}）破门！` });
     }
     if(Math.random() < ac){
       as++;
       const sc = pick(aSc.length ? aSc : axi.length ? axi : [{name:'球员'}]);
-      events.push({ min, side:'away', text:`${sc.name}（${away.name}）破门！` });
+      events.push({ min, side:'away', who: sc.name, text:`${sc.name}（${away.name}）破门！` });
     }
   }
   return { hs, as, events, he, ae, hxi, axi };
@@ -991,6 +1042,20 @@ function viewPresetSquad(pid){
 }
 $('#closeSquad').onclick = () => $('#squadModal').classList.remove('show');
 
+/* ============ 通用比赛弹窗 ============ */
+function openMatch(home, away, res, onClose){
+  $('#matchTitle').textContent = `${home.name} vs ${away.name}`;
+  $('#matchModal').classList.add('show');
+  PITCH.start(home, away, res);
+  $('#skipBtn').onclick = () => PITCH.skip();
+  $('#speedBtn').onclick = () => PITCH.cycleSpeed();
+  $('#closeMatch').onclick = () => {
+    PITCH.stop();
+    $('#matchModal').classList.remove('show');
+    if(onClose) onClose();
+  };
+}
+
 /* ============ 渲染：对战 ============ */
 let battlePresetHome = null;
 let battlePresetAway = null;
@@ -1059,17 +1124,7 @@ function renderBattle(){
     if(S.matches.length > 200) S.matches = S.matches.slice(-200);
     save();
 
-    $('#matchTitle').textContent = `${h.name} vs ${a.name}`;
-    $('#matchModal').classList.add('show');
-    PITCH.start(h, a, res);
-
-    $('#skipBtn').onclick = () => PITCH.skip();
-    $('#speedBtn').onclick = () => PITCH.cycleSpeed();
-    $('#closeMatch').onclick = () => {
-      PITCH.stop();
-      $('#matchModal').classList.remove('show');
-      renderTeams();
-    };
+    openMatch(h, a, res, () => renderTeams());
   };
 }
 
@@ -1136,8 +1191,668 @@ function renderHistory(){
   };
 }
 
+/* ============ 生涯模式 ============ */
+const CAREER_POOLS = {
+  '英超': ['英超'],
+  '西甲': ['西甲'],
+  '国家队': ['国家队'],
+  '世界混战': ['英超', '西甲', '国家队']
+};
+let careerDraftPool = '世界混战';
+
+function careerPoolTeams(pool){
+  const lgs = CAREER_POOLS[pool] || CAREER_POOLS['世界混战'];
+  return PRESET_TEAMS.filter(t => lgs.includes(t.league));
+}
+function careerPoolCount(pool){ return careerPoolTeams(pool).length; }
+function careerTeam(id){ return S.career ? S.career.teams.find(t => t.id === id) : null; }
+function teamOvr(t){ if(!t) return 0; const s = teamStrength(t); return Math.round((s.atk + s.def) / 2); }
+
+function initCareerPlayer(p, young){
+  const ov = p.pos === 'GK' ? (p.gk || 50) : Math.round(((p.atk || 50) + (p.def || 50)) / 2);
+  const age = p.age || (young ? rand(18, 25) : rand(21, 33));
+  const pot = p.pot || Math.min(99, ov + rand(1, 5) + (age <= 22 ? rand(5, 12) : 0));
+  return Object.assign({}, p, { age, pot, goals: p.goals || 0, apps: p.apps || 0, inj: p.inj || 0 });
+}
+
+function makeCareerTeam(src, isMine, presetId){
+  return {
+    id: 'ct_' + (presetId ? 'p' + presetId : src.id),
+    name: src.name,
+    presetId: presetId || null,
+    isMine: !!isMine,
+    tactic: src.tactic || 'balance',
+    players: (src.players || []).map(p => initCareerPlayer(p, isMine))
+  };
+}
+
+/* 圆桌轮转法生成双循环赛程 */
+function makeRounds(ids){
+  let arr = ids.slice();
+  if(arr.length % 2) arr.push('__BYE__');
+  const n = arr.length, half = n / 2, rounds = [];
+  for(let r = 0; r < n - 1; r++){
+    const pairs = [];
+    for(let i = 0; i < half; i++){
+      const a = arr[i], b = arr[n - 1 - i];
+      if(a === '__BYE__' || b === '__BYE__') continue;
+      pairs.push(r % 2 === 0 ? { home: a, away: b } : { home: b, away: a });
+    }
+    rounds.push(pairs);
+    arr = [arr[0], arr[n - 1]].concat(arr.slice(1, n - 1));
+  }
+  const second = rounds.map(rd => rd.map(p => ({ home: p.away, away: p.home })));
+  return rounds.concat(second);
+}
+
+function buildFixtures(teams){
+  const ids = teams.map(t => t.id);
+  for(let i = ids.length - 1; i > 0; i--){
+    const j = rand(0, i);
+    const tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp;
+  }
+  const rounds = makeRounds(ids);
+  const fixtures = [];
+  rounds.forEach((pairs, i) => pairs.forEach(p => {
+    fixtures.push({ r: i + 1, home: p.home, away: p.away, hs: null, as: null });
+  }));
+  return { fixtures, totalRounds: rounds.length };
+}
+
+function startCareer(coachKey, pool){
+  const coachPreset = PRESET_TEAMS.find(t => 'p_' + t.id === coachKey);
+  const coachMine = S.teams.find(t => t.id === coachKey);
+  if(!coachPreset && !coachMine) return false;
+
+  const teams = [];
+  if(coachPreset) teams.push(makeCareerTeam(coachPreset, true, coachPreset.id));
+  careerPoolTeams(pool).forEach(p => {
+    if(coachPreset && p.id === coachPreset.id) return;
+    teams.push(makeCareerTeam(p, false, p.id));
+  });
+  S.teams.forEach(t => teams.push(makeCareerTeam(t, !!(coachMine && t.id === coachMine.id), null)));
+  teams.sort((a, b) => (b.isMine ? 1 : 0) - (a.isMine ? 1 : 0));
+
+  const me = teams.find(t => t.isMine);
+  if(!me) return false;
+  const built = buildFixtures(teams);
+  S.career = {
+    seasonNo: 1, pool, teams, myId: me.id,
+    fixtures: built.fixtures, totalRounds: built.totalRounds, round: 1,
+    money: 5000, history: [], seasonOver: null, createdAt: Date.now()
+  };
+  save();
+  return true;
+}
+
+function careerTable(){
+  const map = {};
+  S.career.teams.forEach(t => {
+    map[t.id] = { id: t.id, name: t.name, isMine: t.isMine, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
+  });
+  S.career.fixtures.forEach(f => {
+    if(f.hs === null || !map[f.home] || !map[f.away]) return;
+    const h = map[f.home], a = map[f.away];
+    h.p++; a.p++;
+    h.gf += f.hs; h.ga += f.as; a.gf += f.as; a.ga += f.hs;
+    if(f.hs > f.as){ h.w++; a.l++; h.pts += 3; }
+    else if(f.hs < f.as){ a.w++; h.l++; a.pts += 3; }
+    else { h.d++; a.d++; h.pts++; a.pts++; }
+  });
+  return Object.values(map).sort((x, y) =>
+    y.pts - x.pts ||
+    (y.gf - y.ga) - (x.gf - x.ga) ||
+    y.gf - x.gf ||
+    x.name.localeCompare(y.name, 'zh'));
+}
+
+function roundFixtures(r){ return S.career.fixtures.filter(f => f.r === r); }
+function myFixtureOfRound(r){
+  return roundFixtures(r).find(f => f.home === S.career.myId || f.away === S.career.myId) || null;
+}
+
+function registerCareerResult(fx, res){
+  const c = S.career;
+  fx.hs = res.hs; fx.as = res.as;
+  const home = careerTeam(fx.home), away = careerTeam(fx.away);
+
+  // 射手榜
+  (res.events || []).forEach(e => {
+    const team = e.side === 'home' ? home : away;
+    if(!team) return;
+    const p = team.players.find(x => x.name === e.who);
+    if(p) p.goals = (p.goals || 0) + 1;
+  });
+  // 出场
+  (res.hxi || []).forEach(p => {
+    const q = home && home.players.find(x => x.name === p.name);
+    if(q) q.apps = (q.apps || 0) + 1;
+  });
+  (res.axi || []).forEach(p => {
+    const q = away && away.players.find(x => x.name === p.name);
+    if(q) q.apps = (q.apps || 0) + 1;
+  });
+
+  // 伤病
+  const injNews = [];
+  [home, away].forEach(t => {
+    if(!t || t.players.length <= 13) return;
+    const chance = t.isMine ? 0.17 : 0.08;
+    if(Math.random() >= chance) return;
+    const cand = pickStartingXI(t.players).filter(p => p.pos !== 'GK');
+    if(!cand.length) return;
+    const p = pick(cand);
+    p.inj = rand(1, 3);
+    if(t.isMine) injNews.push(`${p.name} 伤停 ${p.inj} 轮`);
+  });
+
+  // 财政：主场门票 + 胜平奖金
+  const mineHome = fx.home === c.myId, mineAway = fx.away === c.myId;
+  if(mineHome) c.money += 150;
+  if(mineHome || mineAway){
+    const myG = mineHome ? res.hs : res.as;
+    const opG = mineHome ? res.as : res.hs;
+    c.money += myG > opG ? 80 : myG === opG ? 25 : 0;
+  }
+  return injNews;
+}
+
+function simulateRestOfRound(skipMy){
+  const fx = roundFixtures(S.career.round);
+  fx.forEach(f => {
+    if(f.hs !== null) return;
+    if(skipMy && (f.home === S.career.myId || f.away === S.career.myId)) return;
+    const h = careerTeam(f.home), a = careerTeam(f.away);
+    if(!h || !a) return;
+    registerCareerResult(f, simulateMatch(h, a));
+  });
+}
+
+function advanceCareer(){
+  const c = S.career;
+  c.teams.forEach(t => t.players.forEach(p => { if(p.inj > 0) p.inj--; }));
+  c.round++;
+  if(c.round > c.totalRounds) endSeason();
+  save();
+}
+
+function endSeason(){
+  const c = S.career;
+  if(c.seasonOver) return;
+  const tbl = careerTable();
+  const champion = tbl[0];
+  const myIdx = tbl.findIndex(t => t.isMine);
+  const myRank = myIdx + 1;
+  let prize = 400;
+  if(myRank === 1) prize = 3000;
+  else if(myRank === 2) prize = 2000;
+  else if(myRank === 3) prize = 1500;
+  else if(myRank <= Math.ceil(tbl.length / 2)) prize = 800;
+  c.money += prize;
+
+  // 球员成长 / 衰退
+  const grow = { up: 0, down: 0, same: 0 };
+  c.teams.forEach(t => t.players.forEach(p => {
+    p.age = (p.age || 25) + 1;
+    const ov = p.pos === 'GK' ? (p.gk || 50) : Math.round(((p.atk || 50) + (p.def || 50)) / 2);
+    let delta;
+    if(p.age <= 23) delta = rand(1, 5);
+    else if(p.age <= 28) delta = rand(-1, 2);
+    else if(p.age <= 31) delta = rand(-3, 1);
+    else delta = rand(-5, -1);
+    if(ov >= (p.pot || 99)) delta = Math.min(delta, 0);
+    const clamp = v => Math.max(1, Math.min(99, v + delta));
+    if(p.pos === 'GK') p.gk = clamp(p.gk || 50);
+    else { p.atk = clamp(p.atk || 50); p.def = clamp(p.def || 50); }
+    p.sta = Math.max(1, Math.min(99, (p.sta || 85) + (p.age <= 27 ? 1 : -2)));
+    if(t.isMine){
+      if(delta > 0) grow.up++;
+      else if(delta < 0) grow.down++;
+      else grow.same++;
+    }
+  }));
+
+  c.history.push({
+    season: c.seasonNo, champion: champion.name, championMine: champion.isMine,
+    myRank, myPts: (tbl[myIdx] || {}).pts || 0, prize
+  });
+  c.seasonOver = {
+    season: c.seasonNo, champion: champion.name, championMine: champion.isMine,
+    myRank, teamCount: tbl.length, myPts: (tbl[myIdx] || {}).pts || 0, prize, grow
+  };
+  save();
+}
+
+function showSeasonModal(){
+  const c = S.career, so = c && c.seasonOver;
+  if(!so) return;
+  const medal = so.myRank === 1 ? '🏆 夺冠！' : so.myRank <= 3 ? '🥉 前三' : '赛季结束';
+  $('#seasonTitle').textContent = `第 ${so.season} 赛季 · ${medal}`;
+  $('#seasonBody').innerHTML = `
+    <div style="margin-bottom:6px">联赛冠军：<b style="color:var(--gold)">${so.champion}</b>${so.championMine ? '（就是你！）' : ''}</div>
+    <div>你的排名：<b style="color:var(--gold)">第 ${so.myRank}</b> / ${so.teamCount}　积分 <b>${so.myPts}</b></div>
+    <div>赛季奖金：<b style="color:#6abf69">+${so.prize} 万</b>　当前资金 <b>${Math.round(c.money)} 万</b></div>
+    <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--line2)">
+      球员成长：能力上涨 <b style="color:#6abf69">${so.grow.up}</b> 人 · 不变 <b>${so.grow.same}</b> 人 · 下滑 <b style="color:var(--red)">${so.grow.down}</b> 人（全员年龄 +1）
+    </div>
+    <p style="font-size:11px;color:var(--dim);margin-top:10px;line-height:1.6">
+      点「进入下赛季」重新抽签开赛，资金、球员能力和年龄都会保留。老将会慢慢衰退，年轻人会成长。
+    </p>`;
+  $('#seasonModal').classList.add('show');
+}
+
+function nextSeason(){
+  const c = S.career;
+  if(!c) return;
+  const built = buildFixtures(c.teams);
+  c.fixtures = built.fixtures;
+  c.totalRounds = built.totalRounds;
+  c.round = 1;
+  c.seasonNo++;
+  c.seasonOver = null;
+  c.teams.forEach(t => t.players.forEach(p => { p.goals = 0; p.apps = 0; p.inj = 0; }));
+  save();
+  $('#seasonModal').classList.remove('show');
+  renderCareer();
+  toast(`第 ${c.seasonNo} 赛季开始`);
+}
+
+$('#closeSeason').onclick = () => $('#seasonModal').classList.remove('show');
+$('#nextSeason').onclick = () => nextSeason();
+
+function renderCareer(){
+  const v = $('#view-career');
+  if(!S.career) return renderCareerIntro(v);
+
+  const c = S.career;
+  const tbl = careerTable();
+  const myIdx = tbl.findIndex(t => t.isMine);
+  const myTeam = careerTeam(c.myId);
+  const st = teamStrength(myTeam);
+  const ov = Math.round((st.atk + st.def) / 2);
+  const injCount = myTeam.players.filter(p => p.inj > 0).length;
+  const fx = c.round <= c.totalRounds ? myFixtureOfRound(c.round) : null;
+  const oppTeam = fx ? careerTeam(fx.home === c.myId ? fx.away : fx.home) : null;
+  const isHome = !!(fx && fx.home === c.myId);
+  const finished = c.round > c.totalRounds || !!c.seasonOver;
+
+  let h = '';
+
+  /* 顶部：赛季概览 */
+  h += `<div class="card">
+    <h2>🎯 第 ${c.seasonNo} 赛季 · ${c.pool}</h2>
+    <div style="display:flex;gap:8px;margin-bottom:10px">
+      <div class="stat-box"><div class="lbl">我的排名</div><div class="val" style="color:var(--gold)">${myIdx + 1}<span style="font-size:11px;color:var(--dim)">/${tbl.length}</span></div></div>
+      <div class="stat-box"><div class="lbl">轮次</div><div class="val">${Math.min(c.round, c.totalRounds)}<span style="font-size:11px;color:var(--dim)">/${c.totalRounds}</span></div></div>
+      <div class="stat-box"><div class="lbl">资金</div><div class="val" style="color:#6abf69">${Math.round(c.money)}<span style="font-size:11px">万</span></div></div>
+    </div>
+    <div style="font-size:12px;color:var(--dim)">
+      ${myTeam.name} · 综合 <b style="color:var(--gold)">${ov}</b> · ${myTeam.players.length} 人
+      ${injCount ? ` · <span style="color:var(--red)">${injCount} 人伤停</span>` : ''}
+      · 战术 <b style="color:var(--ink)">${myTeam.tactic === 'attack' ? '进攻' : myTeam.tactic === 'defense' ? '防守' : '平衡'}</b>
+    </div>
+  </div>`;
+
+  /* 比赛卡 */
+  if(finished){
+    h += `<div class="card">
+      <h2>🏁 赛季已结束</h2>
+      <div style="font-size:13px;line-height:1.7;margin-bottom:10px">
+        冠军 <b style="color:var(--gold)">${c.seasonOver ? c.seasonOver.champion : tbl[0].name}</b>
+        · 你排第 <b>${c.seasonOver ? c.seasonOver.myRank : myIdx + 1}</b>
+      </div>
+      <button class="btn" id="cSummary">查看赛季总结</button>
+      <button class="btn ghost" id="cNextSeason" style="margin-top:8px">▶ 进入下赛季</button>
+    </div>`;
+  } else if(fx && oppTeam){
+    const oOvr = teamOvr(oppTeam);
+    h += `<div class="card">
+      <h2>📅 第 ${c.round} 轮</h2>
+      <div class="next-match">
+        <div class="vs-line"><span style="color:var(--gold)">${myTeam.name}</span>
+          <span style="color:var(--dim);font-size:12px;margin:0 6px">${isHome ? '主场' : '客场'} vs</span>
+          <span style="color:var(--blue)">${oppTeam.name}</span></div>
+        <div style="font-size:11px;color:var(--dim)">
+          我方综合 <b style="color:var(--ink)">${ov}</b> · 对手综合 <b style="color:var(--ink)">${oOvr}</b>
+          · ${ov - oOvr >= 4 ? '实力占优，稳一点' : ov - oOvr <= -4 ? '实力处于劣势，靠战术' : '势均力敌'}
+        </div>
+      </div>
+      <button class="btn" id="cPlay">▶ 打这场比赛</button>
+      <div class="squad-act" style="margin-top:8px;margin-bottom:0">
+        <button id="cSimRound">⏩ 模拟本轮</button>
+        <button id="cSimSeason">⏭ 模拟到赛季末</button>
+      </div>
+    </div>`;
+  } else {
+    h += `<div class="card">
+      <h2>📅 第 ${c.round} 轮</h2>
+      <div class="empty" style="padding:10px 0">本轮轮空（联赛队数为奇数）</div>
+      <button class="btn" id="cPlay">▶ 继续（模拟本轮）</button>
+    </div>`;
+  }
+
+  /* 本轮其他对局 */
+  if(!finished){
+    const fs = roundFixtures(c.round);
+    h += `<div class="card"><h2>🗞 本轮对局</h2>
+      ${fs.map(f => {
+        const ht = careerTeam(f.home), at = careerTeam(f.away);
+        const mine = f.home === c.myId || f.away === c.myId;
+        return `<div class="fixture-row" style="${mine ? 'color:var(--gold)' : ''}">
+          <span style="flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ht ? ht.name : '?'}</span>
+          <span style="min-width:56px;text-align:center;font-weight:bold">${f.hs === null ? '—' : f.hs + ' : ' + f.as}</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${at ? at.name : '?'}</span>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+
+  /* 积分榜 */
+  h += `<div class="card"><h2>🏆 积分榜</h2>
+    <div class="table-wrap"><table class="standings">
+      <tr><th style="width:24px">#</th><th style="text-align:left">球队</th><th>赛</th><th>胜</th><th>平</th><th>负</th><th>进</th><th>失</th><th>净</th><th>分</th></tr>
+      ${tbl.map((t, i) => {
+        const gd = t.gf - t.ga;
+        const rk = i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : '';
+        return `<tr${t.isMine ? ' class="me"' : ''}>
+          <td class="${rk}">${i + 1}</td>
+          <td class="name">${t.name}${t.isMine ? '<span class="badge">我</span>' : ''}</td>
+          <td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td>
+          <td>${t.gf}</td><td>${t.ga}</td><td>${gd > 0 ? '+' + gd : gd}</td>
+          <td><b style="color:var(--gold)">${t.pts}</b></td>
+        </tr>`;
+      }).join('')}
+    </table></div>
+  </div>`;
+
+  /* 射手榜 */
+  const scorers = [];
+  c.teams.forEach(t => t.players.forEach(p => {
+    if((p.goals || 0) > 0) scorers.push({ name: p.name, goals: p.goals, team: t.name, mine: t.isMine });
+  }));
+  scorers.sort((a, b) => b.goals - a.goals || a.name.localeCompare(b.name, 'zh'));
+  if(scorers.length){
+    h += `<div class="card"><h2>👟 射手榜</h2>
+      ${scorers.slice(0, 8).map((s, i) => `<div class="scorer">
+        <span><span style="color:var(--dim);display:inline-block;min-width:18px">${i + 1}</span>${s.name}
+          <span style="font-size:10px;color:var(--dim)">（${s.team}）</span>${s.mine ? '<span class="badge">我</span>' : ''}</span>
+        <span><b style="color:var(--gold)">${s.goals}</b> 球</span>
+      </div>`).join('')}
+    </div>`;
+  }
+
+  /* 阵容 / 经营 */
+  h += `<div class="card">
+    <h2>👥 阵容与经营</h2>
+    <div style="font-size:12px;color:var(--dim);margin-bottom:10px">
+      平均年龄 <b style="color:var(--ink)">${(myTeam.players.reduce((s, p) => s + (p.age || 25), 0) / Math.max(1, myTeam.players.length)).toFixed(1)}</b> 岁
+      · 攻 <b style="color:var(--ink)">${st.atk}</b> / 守 <b style="color:var(--ink)">${st.def}</b>
+    </div>
+    <div class="squad-act" style="margin-bottom:0">
+      <button class="primary" id="cSquad">编辑阵容 / 球员</button>
+      <button id="cYouth">青训签人（300万）</button>
+    </div>
+  </div>`;
+
+  /* 赛程窗口 */
+  const from = Math.max(1, Math.min(c.round, c.totalRounds) - 2);
+  const to = Math.min(c.totalRounds, Math.max(c.round, 1) + 2);
+  h += `<div class="card"><h2>🗓 赛程（第 ${from}–${to} 轮）</h2>
+    ${Array.from({ length: to - from + 1 }, (_, k) => from + k).map(r => `
+      <div class="round-head">第 ${r} 轮${r === c.round && !finished ? ' · 当前' : ''}</div>
+      ${roundFixtures(r).map(f => {
+        const ht = careerTeam(f.home), at = careerTeam(f.away);
+        const mine = f.home === c.myId || f.away === c.myId;
+        return `<div class="fixture-row" style="${mine ? 'color:var(--gold)' : ''}">
+          <span style="flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${ht ? ht.name : '?'}</span>
+          <span style="min-width:56px;text-align:center;font-weight:bold">${f.hs === null ? '—' : f.hs + ' : ' + f.as}</span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${at ? at.name : '?'}</span>
+        </div>`;
+      }).join('')}
+    `).join('')}
+  </div>`;
+
+  /* 历史 */
+  if(c.history.length){
+    h += `<div class="card"><h2>📚 历代赛季</h2>
+      ${c.history.slice().reverse().map(x => `<div class="fixture-row">
+        <span style="flex:1">第 ${x.season} 赛季</span>
+        <span style="flex:1;text-align:center">冠军 <b style="color:var(--gold)">${x.champion}</b></span>
+        <span style="flex:1;text-align:right">我第 <b>${x.myRank}</b> · ${x.myPts} 分</span>
+      </div>`).join('')}
+    </div>`;
+  }
+
+  h += `<div class="card"><h2>⚙️ 管理</h2>
+    <button class="btn ghost" id="cReset" style="color:var(--red);font-size:12px">重新开始生涯（清空进度）</button>
+  </div>`;
+
+  v.innerHTML = h;
+
+  /* 绑定 */
+  const playBtn = $('#cPlay');
+  if(playBtn) playBtn.onclick = () => {
+    const cur = S.career;
+    const f = cur.round <= cur.totalRounds ? myFixtureOfRound(cur.round) : null;
+    if(!f){
+      simulateRestOfRound(true);
+      advanceCareer();
+      renderCareer();
+      if(S.career.seasonOver) showSeasonModal();
+      return;
+    }
+    const h2 = careerTeam(f.home), a2 = careerTeam(f.away);
+    if(!h2 || !a2) return;
+    const res = simulateMatch(h2, a2);
+    registerCareerResult(f, res);
+    openMatch(h2, a2, res, () => {
+      simulateRestOfRound(true);
+      advanceCareer();
+      renderCareer();
+      if(S.career.seasonOver) showSeasonModal();
+    });
+  };
+
+  const simRoundBtn = $('#cSimRound');
+  if(simRoundBtn) simRoundBtn.onclick = () => {
+    simulateRestOfRound(false);
+    advanceCareer();
+    renderCareer();
+    if(S.career.seasonOver) showSeasonModal();
+  };
+
+  const simSeasonBtn = $('#cSimSeason');
+  if(simSeasonBtn) simSeasonBtn.onclick = () => {
+    if(!confirm('直接模拟到本赛季结束？')) return;
+    let guard = 0;
+    while(S.career.round <= S.career.totalRounds && guard++ < 200){
+      simulateRestOfRound(false);
+      advanceCareer();
+      if(S.career.seasonOver) break;
+    }
+    renderCareer();
+    showSeasonModal();
+  };
+
+  const sumBtn = $('#cSummary');
+  if(sumBtn) sumBtn.onclick = () => showSeasonModal();
+  const nextBtn = $('#cNextSeason');
+  if(nextBtn) nextBtn.onclick = () => nextSeason();
+
+  const sqBtn = $('#cSquad');
+  if(sqBtn) sqBtn.onclick = () => { renderCareerSquad(); showView('careersquad'); };
+  const youthBtn = $('#cYouth');
+  if(youthBtn) youthBtn.onclick = () => openCareerCreatePlayer();
+
+  const resetBtn = $('#cReset');
+  if(resetBtn) resetBtn.onclick = () => {
+    if(!confirm('重新开始生涯？当前赛季进度、球员成长和资金都会清空（我的球队和强队库不受影响）。')) return;
+    S.career = null;
+    save();
+    renderCareer();
+    toast('生涯已重置');
+  };
+}
+
+function renderCareerIntro(v){
+  const opts = [
+    ...S.teams.map(t => ({ v: t.id, label: `${t.name}${t.owner ? '（' + t.owner + '）' : ''} · 我的队` })),
+    ...PRESET_TEAMS.map(t => ({ v: 'p_' + t.id, label: `${t.name} · ${t.league}` }))
+  ];
+  const first = opts.length ? opts[0].v : '';
+  v.innerHTML = `<div class="card">
+    <h2>🎯 开始生涯</h2>
+    <p style="font-size:12px;color:var(--dim);line-height:1.75;margin-bottom:12px">
+      选一支队执教，打一个完整赛季：双循环联赛、积分榜、射手榜、伤病、门票收入、赛季奖金、球员成长与老将衰退。
+      赛季结束后资金和球员能力延续到下赛季。
+    </p>
+    <div class="form-row"><label>执教球队</label>
+      <select id="cCoach">${opts.map(o => `<option value="${o.v}" ${o.v === first ? 'selected' : ''}>${o.label}</option>`).join('')}</select>
+    </div>
+    <div style="margin:14px 0 8px;font-size:12px;color:var(--dim)">联赛范围</div>
+    <div class="tactics" style="grid-template-columns:1fr 1fr">
+      ${Object.keys(CAREER_POOLS).map(p => `<button data-pool="${p}" class="${p === careerDraftPool ? 'active' : ''}">
+        ${p}<small style="display:block;font-size:10px;color:var(--dim)">${careerPoolCount(p)} 支真实强队</small>
+      </button>`).join('')}
+    </div>
+    <button class="btn" id="cStart">开始第 1 赛季</button>
+    <p style="font-size:11px;color:var(--dim);margin-top:10px;line-height:1.6">
+      你所有的自建队都会一起进入联赛（同学可以同场竞技）。生涯里的球员数据是独立存档，
+      修改请点生涯页的「编辑阵容」，不会影响「我的球队」里的原始数据。
+    </p>
+  </div>`;
+
+  v.querySelectorAll('[data-pool]').forEach(b => b.onclick = () => {
+    careerDraftPool = b.dataset.pool;
+    renderCareerIntro(v);
+  });
+  $('#cStart').onclick = () => {
+    const key = $('#cCoach').value;
+    if(!key){ toast('先创建一支球队'); return; }
+    if(!startCareer(key, careerDraftPool)){ toast('创建生涯失败'); return; }
+    renderCareer();
+    const c = S.career;
+    toast(`第 1 赛季开始：${c.teams.length} 队 · ${c.totalRounds} 轮`);
+  };
+}
+
+/* ============ 生涯：阵容编辑 ============ */
+function renderCareerSquad(){
+  if(!S.career) return;
+  const t = careerTeam(S.career.myId);
+  if(!t) return;
+  const st = teamStrength(t);
+  const ov = Math.round((st.atk + st.def) / 2);
+  const v = $('#view-careersquad');
+  v.innerHTML = `
+    <div class="card squad">
+      <h2>👥 ${t.name} · 阵容</h2>
+      <div class="squad-act">
+        <button id="cBack">← 返回生涯</button>
+        <button class="primary" id="cAddP">+ 签人（300万）</button>
+      </div>
+      <div style="font-size:12px;color:var(--dim);margin-bottom:8px">
+        综合 <b style="color:var(--gold);font-size:15px">${ov}</b> · 攻 ${st.atk} / 守 ${st.def}
+        · 资金 <b style="color:#6abf69">${Math.round(S.career.money)} 万</b>
+        ${st.incomplete ? '<span style="color:var(--red)"> · 首发不足 11 人，请补人</span>' : ''}
+      </div>
+      <div class="field-wrap">
+        ${t.players.map((p, i) => {
+          const overall = p.pos === 'GK' ? (p.gk || 0) : Math.round(((p.atk || 0) + (p.def || 0)) / 2);
+          return `<div class="row">
+            <span>
+              <span class="num">${p.num || '-'}</span>
+              <span class="pos pos-${p.pos}">${p.pos}</span>
+              ${p.name}
+              ${p.inj ? `<span style="color:var(--red);font-size:10px"> 伤${p.inj}</span>` : ''}
+            </span>
+            <span class="stat">
+              ${p.pos === 'GK' ? `扑救 <b>${p.gk || 0}</b>` : `攻 <b>${p.atk || 0}</b> 守 <b>${p.def || 0}</b>`}
+              · ${p.age || '?'}岁 · 潜 <b>${p.pot || '-'}</b> · ${p.goals || 0} 球
+              <div class="bar"><i style="width:${overall}%"></i></div>
+            </span>
+            <button class="edit-btn" data-cp="${i}">编辑</button>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="card">
+      <h2>🎯 战术</h2>
+      <div class="tactics">
+        <button data-ctac="attack" class="${t.tactic === 'attack' ? 'active' : ''}">进攻<small style="display:block;font-size:10px;color:var(--dim)">攻↑守↓</small></button>
+        <button data-ctac="balance" class="${t.tactic === 'balance' ? 'active' : ''}">平衡<small style="display:block;font-size:10px;color:var(--dim)">均衡</small></button>
+        <button data-ctac="defense" class="${t.tactic === 'defense' ? 'active' : ''}">防守<small style="display:block;font-size:10px;color:var(--dim)">守↑攻↓</small></button>
+      </div>
+    </div>`;
+
+  $('#cBack').onclick = () => { renderCareer(); showView('career'); };
+  $('#cAddP').onclick = () => openCareerCreatePlayer();
+  v.querySelectorAll('[data-cp]').forEach(b => b.onclick = () => openCareerEditPlayer(+b.dataset.cp));
+  v.querySelectorAll('[data-ctac]').forEach(b => b.onclick = () => {
+    t.tactic = b.dataset.ctac;
+    save();
+    renderCareerSquad();
+    toast('战术已切换');
+  });
+}
+
+function openCareerEditPlayer(idx){
+  const t = careerTeam(S.career.myId);
+  if(!t) return;
+  const p = t.players[idx];
+  if(!p) return;
+  editingMode = 'career';
+  editingIdx = idx;
+  editingDraft = null;
+  $('#editTitle').textContent = `编辑球员 · ${p.name}`;
+  $('#editBody').innerHTML = playerFormHTML(p) +
+    `<div class="form-row" style="border:none"><label>资料</label>
+      <span style="font-size:12px;color:var(--dim)">${p.age || '?'} 岁 · 潜力 ${p.pot || '-'} · 本季 ${p.goals || 0} 球</span></div>`;
+  $('#releasePlayer').style.display = '';
+  $('#editModal').classList.add('show');
+  bindPosSwitch();
+}
+
+function openCareerCreatePlayer(){
+  const c = S.career;
+  if(!c) return;
+  const t = careerTeam(c.myId);
+  if(t.players.length >= 25){ toast('阵容已满 25 人'); return; }
+  if(c.money < 300){ toast(`资金不足（需 300 万，当前 ${Math.round(c.money)} 万）`); return; }
+  const pos = pick(['GK', 'DEF', 'DEF', 'MID', 'MID', 'FWD']);
+  const draft = {
+    name: '青训小将', num: rand(1, 99), pos,
+    atk: pos === 'GK' ? 10 : rand(44, 60),
+    def: rand(44, 60),
+    gk: pos === 'GK' ? rand(48, 66) : rand(6, 16),
+    sta: rand(78, 96), inj: 0,
+    age: rand(17, 20), pot: rand(68, 92)
+  };
+  editingMode = 'career';
+  editingIdx = -1;
+  editingDraft = draft;
+  $('#editTitle').textContent = '青训签人 · 300 万';
+  $('#editBody').innerHTML = playerFormHTML(draft) +
+    `<div class="form-row" style="border:none"><label>资料</label>
+      <span style="font-size:12px;color:var(--dim)">${draft.age} 岁 · 潜力 ${draft.pot}（年轻球员涨得比老将快）</span></div>`;
+  $('#releasePlayer').style.display = 'none';
+  $('#editModal').classList.add('show');
+  bindPosSwitch();
+}
+
 /* ============ 球员编辑器 ============ */
 let editingTeamId = null, editingIdx = -1;
+let editingMode = 'team';        // team | career
+let editingDraft = null;         // 新建球员时的附加字段（年龄/潜力）
+
+function getEditingTeam(){
+  if(editingMode === 'career') return S.career ? careerTeam(S.career.myId) : null;
+  return findMyTeam(editingTeamId);
+}
+function refreshAfterEdit(){
+  if(editingMode === 'career'){ renderCareerSquad(); renderCareer(); }
+  else { renderEditTeam(); renderTeams(); }
+}
 
 function playerFormHTML(p){
   const isGK = p.pos === 'GK';
@@ -1212,6 +1927,7 @@ function bindPosSwitch(){
 function openEditPlayer(teamId, idx){
   const t = findMyTeam(teamId);
   if(!t) return;
+  editingMode = 'team'; editingDraft = null;
   editingTeamId = teamId; editingIdx = idx;
   const p = t.players[idx];
   $('#editTitle').textContent = `编辑球员 · ${p.name}`;
@@ -1225,6 +1941,7 @@ function openCreatePlayer(teamId){
   const t = findMyTeam(teamId);
   if(!t) return;
   if(t.players.length >= 25){ toast('阵容已满 25 人'); return; }
+  editingMode = 'team'; editingDraft = null;
   editingTeamId = teamId; editingIdx = -1;
   const draft = { name:'新球员', num: rand(1,99), pos:'MID', atk:50, def:50, gk:10, sta:85, inj:0 };
   $('#editTitle').textContent = '创建新球员';
@@ -1237,41 +1954,52 @@ function openCreatePlayer(teamId){
 $('#cancelEdit').onclick = () => $('#editModal').classList.remove('show');
 
 $('#savePlayer').onclick = () => {
-  const t = findMyTeam(editingTeamId);
+  const t = getEditingTeam();
   if(!t) return;
   const p = readFormPlayer();
   if(editingIdx === -1){
+    if(editingMode === 'career'){
+      if(S.career.money < 300){ toast('资金不足 300 万'); return; }
+      S.career.money -= 300;
+    }
+    if(editingDraft){
+      p.age = editingDraft.age;
+      p.pot = editingDraft.pot;
+      p.goals = 0; p.apps = 0;
+    }
     t.players.push(p);
-    toast(`已创建 ${p.name} (#${p.num})`);
+    toast(editingMode === 'career' ? `已签下 ${p.name}（花 300 万）` : `已创建 ${p.name} (#${p.num})`);
   } else {
     const old = t.players[editingIdx];
     if(!old) return;
     p.inj = old.inj || 0;
+    ['age', 'pot', 'goals', 'apps'].forEach(k => { if(old[k] !== undefined) p[k] = old[k]; });
     t.players[editingIdx] = p;
     toast(`已保存 ${p.name}`);
   }
+  editingDraft = null;
   save();
   $('#editModal').classList.remove('show');
-  renderEditTeam();
-  renderTeams();
+  refreshAfterEdit();
 };
 
 $('#releasePlayer').onclick = () => {
-  const t = findMyTeam(editingTeamId);
+  const t = getEditingTeam();
   if(!t || editingIdx === -1) return;
   if(t.players.length <= 11){ toast('至少保留 11 人，无法解约'); return; }
   if(!confirm('确定解约该球员？不可恢复。')) return;
-  const rm = t.players.splice(editingIdx,1)[0];
+  const rm = t.players.splice(editingIdx, 1)[0];
   save();
   $('#editModal').classList.remove('show');
-  renderEditTeam(); renderTeams();
+  refreshAfterEdit();
   toast(`${rm.name} 已解约`);
 };
 
 /* ============ 导航 ============ */
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   const tab = b.dataset.tab;
-  if(tab === 'teams') renderTeams();
+  if(tab === 'career') renderCareer();
+  else if(tab === 'teams') renderTeams();
   else if(tab === 'presets') renderPresets();
   else if(tab === 'battle') renderBattle();
   else if(tab === 'history') renderHistory();
@@ -1281,14 +2009,13 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 /* ============ 启动 ============ */
 S = loadState();
 if(!S){ S = newState(); save(); }
-renderTeams();
 if(S.teams.length === 0){
-  // 首次进入自动给一支示例队，避免空白
   S.teams.push({ id: uid(), name: '我的球队', owner: '', tactic: 'balance', players: genSquad() });
   save();
-  renderTeams();
 }
-showView('teams');
+renderTeams();
+renderCareer();
+showView(S.career ? 'career' : 'teams');
 </script>
 </body>
 </html>
