@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="apple-mobile-web-app-title" content="绿茵教头">
+<title>绿茵教头 · 足球经理模拟</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --pitch: #1e6b3a; --pitch-d: #15512b; --line: rgba(255,255,255,.85);
+    --bg: #0f1a14; --card: #18241d; --card2: #213026; --ink: #e8f0ea; --dim: #8aa395;
+    --gold: #f4c542; --red: #e25555; --blue: #4a90d9; --line2: #2c3d33;
+  }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; -webkit-tap-highlight-color: transparent; }
+  #app { max-width: 720px; margin: 0 auto; padding: 10px; }
+  header { display:flex; align-items:center; justify-content:space-between; padding: 8px 4px 14px; border-bottom: 1px solid var(--line2); }
+  header h1 { font-size: 18px; color: var(--gold); letter-spacing: 1px; }
+  header .meta { font-size: 11px; color: var(--dim); text-align:right; }
+  header .meta b { color: var(--ink); }
+  nav { display:flex; gap: 4px; margin: 12px 0; flex-wrap: wrap; }
+  nav button { flex:1; min-width: 64px; padding: 8px 4px; background: var(--card); border: 1px solid var(--line2); color: var(--dim); border-radius: 6px; font-size: 13px; cursor: pointer; }
+  nav button.active { background: var(--pitch-d); color: #fff; border-color: var(--pitch); }
+  .card { background: var(--card); border: 1px solid var(--line2); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+  .card h2 { font-size: 14px; color: var(--dim); margin-bottom: 10px; display:flex; align-items:center; gap:6px; }
+  .row { display:flex; justify-content:space-between; align-items:center; padding: 6px 0; border-bottom: 1px dashed var(--line2); }
+  .row:last-child { border-bottom: none; }
+  .pos { font-size: 10px; padding: 2px 6px; border-radius: 3px; font-weight: bold; }
+  .pos-GK { background: #f4a236; color:#222; } .pos-DEF { background: #4a90d9; color:#fff; } .pos-MID { background: #6abf69; color:#222; } .pos-FWD { background: #e25555; color:#fff; }
+  .stat { font-size: 11px; color: var(--dim); }
+  .stat b { color: var(--ink); }
+  .bar { height: 5px; background: var(--line2); border-radius: 3px; margin-top: 3px; overflow:hidden; }
+  .bar i { display:block; height: 100%; background: var(--blue); }
+  .tactics { display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .tactics button { padding: 14px 4px; background: var(--card2); border: 2px solid var(--line2); color: var(--dim); border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .tactics button.active { border-color: var(--gold); color: var(--gold); background: rgba(244,197,66,.08); }
+  .tactics button small { display:block; color: var(--dim); font-size: 10px; margin-top: 3px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: center; padding: 6px 4px; border-bottom: 1px solid var(--line2); }
+  th { color: var(--dim); font-weight: normal; }
+  td.team { text-align: left; }
+  td.team.me { color: var(--gold); font-weight: bold; }
+  .btn { display:block; width: 100%; padding: 12px; background: var(--pitch); color: #fff; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+  .btn:disabled { background: var(--line2); color: var(--dim); cursor: not-allowed; }
+  .btn.ghost { background: var(--card2); }
+  .market .row button { background: var(--pitch-d); color:#fff; border:none; padding: 5px 12px; border-radius: 5px; font-size: 12px; cursor: pointer; }
+  .market .row button:disabled { background: var(--line2); color: var(--dim); }
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.8); display:none; align-items: center; justify-content: center; z-index: 99; padding: 10px; }
+  .modal-bg.show { display:flex; }
+  .modal { background: var(--card); border: 1px solid var(--line2); border-radius: 12px; max-width: 480px; width: 100%; max-height: 90vh; overflow-y: auto; }
+  .modal h3 { padding: 14px 16px; border-bottom: 1px solid var(--line2); color: var(--gold); font-size: 16px; }
+  .score { display:flex; justify-content:center; align-items: center; gap: 18px; padding: 20px; font-size: 28px; font-weight: bold; }
+  .score .vs { color: var(--dim); font-size: 14px; }
+  .events { max-height: 220px; overflow-y: auto; padding: 8px 16px; font-size: 13px; }
+  .events div { padding: 4px 0; border-bottom: 1px dashed var(--line2); }
+  .events div:last-child { border: none; }
+  .events .min { color: var(--gold); font-weight: bold; margin-right: 8px; }
+  .events .goal { color: #fff; }
+  .credit { text-align:center; color: var(--dim); font-size: 11px; padding: 14px 0; }
+  .credit a { color: var(--dim); }
+  .empty { text-align:center; color: var(--dim); padding: 20px; font-size: 13px; }
+  .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--gold); color: var(--gold); padding: 8px 18px; border-radius: 20px; font-size: 13px; opacity: 0; transition: opacity .3s; z-index: 100; pointer-events: none; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>⚽ 绿茵教头</h1>
+    <div class="meta">
+      <div>第 <b id="round">1</b> 轮 / 共 <b>7</b> 轮</div>
+      <div>资金 <b id="budget">0</b> 万 · 战术 <b id="tacLabel">平衡</b></div>
+    </div>
+  </header>
+
+  <nav>
+    <button data-tab="squad" class="active">球队</button>
+    <button data-tab="tactics">战术</button>
+    <button data-tab="market">转会</button>
+    <button data-tab="table">积分榜</button>
+  </nav>
+
+  <div id="view-squad" class="view"></div>
+  <div id="view-tactics" class="view" style="display:none"></div>
+  <div id="view-market" class="view" style="display:none"></div>
+  <div id="view-table" class="view" style="display:none"></div>
+
+  <button class="btn" id="nextMatch">▶ 进入下一场比赛</button>
+
+  <div class="credit">制作 · 鸣谢 <a href="https://github.com/CKC911" target="_blank" rel="noopener">CKC911</a> × WorkBuddy</div>
+</div>
+
+<div class="modal-bg" id="matchModal">
+  <div class="modal">
+    <h3 id="matchTitle">比赛</h3>
+    <div class="score" id="matchScore"></div>
+    <div class="events" id="matchEvents"></div>
+    <button class="btn" id="closeMatch">继续</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="seasonModal">
+  <div class="modal">
+    <h3 id="seasonTitle">赛季结束</h3>
+    <div id="seasonBody" style="padding:18px; font-size:14px;"></div>
+    <div style="padding:0 16px 16px;"><button class="btn" id="newSeason">开始新赛季</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============ 工具 ============ */
+const $ = s => document.querySelector(s);
+const rand = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ============ 名字素材 ============ */
+const SURNAMES = ['李','王','张','刘','陈','杨','黄','赵','周','吴','徐','孙','马','朱','胡','林','郭','何','高','罗','郑','梁','谢','宋','唐','许','韩','冯','邓','曹','彭','萧'];
+const GIVENS = ['浩','宇','轩','泽','俊','辉','辰','阳','豪','睿','凯','涛','帆','磊','岩','峰','恒','逸','宁','明','翔','睿','博','朗','邦','铭','旭','骞','卓','钧','锐','越','跃','飚','驰','骋'];
+const TEAM_NAMES = ['东海联','西山FC','南城竞技','北陵队','中州红','青松联','瀚海FC','云麓竞技'];
+
+function genName(){ return pick(SURNAMES) + pick(GIVENS) + (Math.random()<0.4 ? pick(GIVENS) : ''); }
+function genPlayer(pos, lvl){
+  // lvl 1-3 决定档位
+  const base = lvl===3 ? 75 : lvl===2 ? 62 : 50;
+  return {
+    name: genName(),
+    pos,
+    atk: pos==='GK' ? rand(8,18) : Math.min(99, base + rand(-12,12) + (pos==='FWD'?8:pos==='MID'?4:0)),
+    def: pos==='GK' ? rand(35,55) : Math.min(99, base + rand(-12,12) + (pos==='DEF'?8:pos==='MID'?4:0)),
+    gk: pos==='GK' ? rand(45,88) : rand(5,18),
+    sta: rand(70, 100),
+    inj: 0,
+    price: lvl===3 ? rand(180,260) : lvl===2 ? rand(90,150) : rand(30,70)
+  };
+}
+
+/* ============ 状态 ============ */
+let S = null;
+
+function newTeam(){
+  const players = [];
+  players.push(genPlayer('GK', 2));
+  for(let i=0;i<5;i++) players.push(genPlayer('DEF', rand(1,3)));
+  for(let i=0;i<5;i++) players.push(genPlayer('MID', rand(1,3)));
+  for(let i=0;i<4;i++) players.push(genPlayer('FWD', rand(1,3)));
+  return { name: '我的队', players, tactic: 'balance', budget: 500 };
+}
+
+function newLeague(){
+  // 8 队，玩家 + 7 AI。AI 用单一强度评分
+  const teams = TEAM_NAMES.map(n => ({ name: n, str: rand(45, 88) }));
+  return {
+    teams, // AI 队伍（不含玩家）
+    fixtures: [], // [{round, opp, home:true}]
+    table: {}, // 队名 -> {p,w,d,l,gf,ga}
+    round: 1
+  };
+}
+
+function genFixtures(){
+  // 玩家 vs 7 个AI，各打1场（单循环），打乱顺序
+  const opps = [...TEAM_NAMES];
+  for(let i = opps.length - 1; i > 0; i--){
+    const j = rand(0, i);
+    [opps[i], opps[j]] = [opps[j], opps[i]];
+  }
+  return opps.map((n, i) => ({ round: i+1, opp: n, home: i % 2 === 0 }));
+}
+
+function initState(){
+  const my = newTeam();
+  const lg = newLeague();
+  lg.fixtures = genFixtures();
+  lg.table = {};
+  [my.name, ...TEAM_NAMES].forEach(n => lg.table[n] = {p:0,w:0,d:0,l:0,gf:0,ga:0,pts:0});
+  return { my, lg, round: 1, market: refreshMarket(), log: [] };
+}
+
+function refreshMarket(){
+  const arr = [];
+  const positions = ['GK','DEF','DEF','MID','MID','FWD'];
+  for(let i=0;i<5;i++){
+    arr.push(genPlayer(pick(positions), rand(1,3)));
+  }
+  return arr;
+}
+
+/* ============ 存档 ============ */
+const KEY = 'lvying-manager-v1';
+function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
+function load(){
+  try { const s = localStorage.getItem(KEY); if(!s) return null; return JSON.parse(s); }
+  catch(e){ return null; }
+}
+
+/* ============ 队伍实力计算 ============ */
+function pickStartingXI(players){
+  // 按位置挑最优 4-4-2
+  const byPos = p => players.filter(x => x.pos===p && !x.inj).sort((a,b)=> (b.def+b.atk+b.gk) - (a.def+a.atk+a.gk));
+  const gks = byPos('GK'), defs = byPos('DEF'), mids = byPos('MID'), fwds = byPos('FWD');
+  const take = (arr, n) => arr.slice(0, n);
+  return [...take(gks,1), ...take(defs,4), ...take(mids,4), ...take(fwds,2)];
+}
+
+function teamStrength(team){
+  const xi = pickStartingXI(team.players);
+  if(xi.length < 11){
+    // 凑不齐 11 人，实力大降
+    return { atk: 30, def: 30 };
+  }
+  let atk = 0, def = 0, gk = 0;
+  xi.forEach(p => {
+    if(p.pos==='GK') gk = p.gk;
+    else if(p.pos==='FWD') { atk += p.atk; def += p.def*0.3; }
+    else if(p.pos==='MID') { atk += p.atk*0.6; def += p.def*0.6; }
+    else if(p.pos==='DEF') { def += p.def; atk += p.atk*0.2; }
+  });
+  atk = atk / 6; def = (def / 5 + gk) / 1.2;
+  // 战术调整
+  const tac = team.tactic;
+  if(tac==='attack'){ atk *= 1.2; def *= 0.85; }
+  else if(tac==='defense'){ atk *= 0.85; def *= 1.2; }
+  // 体能
+  const avgSta = xi.reduce((s,p)=>s+p.sta,0)/11;
+  const staMul = 0.7 + avgSta/100*0.3;
+  atk *= staMul; def *= staMul;
+  return { atk: Math.round(atk), def: Math.round(def) };
+}
+
+/* ============ 比赛模拟 ============ */
+async function simulateMatch(myTeam, oppName, oppStr, home){
+  const me = teamStrength(myTeam);
+  // AI 强度转 atk/def
+  const opp = { atk: oppStr, def: oppStr };
+  // 主场加成
+  if(home){ me.atk *= 1.08; me.def *= 1.05; }
+  else { me.atk *= 0.95; me.def *= 0.97; }
+
+  let myScore = 0, oppScore = 0;
+  const events = [];
+  const xi = pickStartingXI(myTeam.players);
+  const scorers = xi.filter(p => p.pos==='FWD' || p.pos==='MID');
+
+  for(let min = 1; min <= 90; min++){
+    // 每分钟各方进球概率
+    const myChance = Math.max(0, (me.atk - opp.def) / 600 + 0.012);
+    const oppChance = Math.max(0, (opp.atk - me.def) / 600 + 0.012);
+    if(Math.random() < myChance){
+      myScore++;
+      const sc = pick(scorers.length ? scorers : xi);
+      events.push({min, side:'me', text:`${sc.name}（${sc.pos}）破门！`});
+    }
+    if(Math.random() < oppChance){
+      oppScore++;
+      events.push({min, side:'opp', text:`${oppName} 扳回一城`});
+    }
+  }
+  // 极端低概率下可能 0-0；也常见
+  return { myScore, oppScore, events, me, opp };
+}
+
+/* ============ 渲染 ============ */
+function renderHeader(){
+  $('#round').textContent = S.round;
+  $('#budget').textContent = S.my.budget;
+  const tacMap = { attack:'进攻', balance:'平衡', defense:'防守' };
+  $('#tacLabel').textContent = tacMap[S.my.tactic];
+}
+
+function renderSquad(){
+  const v = $('#view-squad');
+  v.innerHTML = `<div class="card"><h2>👨‍👩‍👧 我的球队 · ${S.my.name}</h2>${
+    S.my.players.map(p => {
+      const overall = p.pos==='GK' ? p.gk : Math.round((p.atk+p.def)/2);
+      const barW = p.pos==='GK' ? p.gk : Math.round((p.atk+p.def)/2);
+      return `<div class="row">
+        <span><span class="pos pos-${p.pos}">${p.pos}</span> ${p.name}${p.inj?' <span style="color:var(--red)">伤</span>':''}</span>
+        <span class="stat">
+          ${p.pos==='GK' ? `扑救 <b>${p.gk}</b>` : `攻 <b>${p.atk}</b> 守 <b>${p.def}</b>`}
+          · 体 <b>${p.sta}</b> · 评 <b style="color:var(--gold)">${overall}</b>
+          <div class="bar"><i style="width:${barW}%"></i></div>
+        </span>
+      </div>`;
+    }).join('')
+  }</div>`;
+}
+
+function renderTactics(){
+  const v = $('#view-tactics');
+  const me = teamStrength(S.my);
+  v.innerHTML = `<div class="card">
+    <h2>🎯 战术部署</h2>
+    <div class="tactics">
+      <button data-tac="attack" class="${S.my.tactic==='attack'?'active':''}">进攻<small>攻 ↑ 守 ↓</small></button>
+      <button data-tac="balance" class="${S.my.tactic==='balance'?'active':''}">平衡<small>均衡</small></button>
+      <button data-tac="defense" class="${S.my.tactic==='defense'?'active':''}">防守<small>守 ↑ 攻 ↓</small></button>
+    </div>
+    <div style="margin-top:14px; font-size:13px; color:var(--dim)">
+      当前实力预估：<b style="color:var(--blue)">攻击 ${me.atk}</b> · <b style="color:var(--gold)">防守 ${me.def}</b><br>
+      主场 +8%攻击 / +5%防守，客场 -5%。体能影响全属性 30%。
+    </div>
+  </div>`;
+  v.querySelectorAll('[data-tac]').forEach(b => b.onclick = ()=>{
+    S.my.tactic = b.dataset.tac;
+    save(); renderTactics(); renderHeader();
+    toast('战术已切换');
+  });
+}
+
+function renderMarket(){
+  const v = $('#view-market');
+  v.innerHTML = `<div class="card"><h2>💰 转会市场（资金 ${S.my.budget} 万）</h2>${
+    S.market.map(p => {
+      const overall = p.pos==='GK' ? p.gk : Math.round((p.atk+p.def)/2);
+      const canBuy = S.my.budget >= p.price && S.my.players.length < 20;
+      return `<div class="row">
+        <span><span class="pos pos-${p.pos}">${p.pos}</span> ${p.name}</span>
+        <span class="stat">评 <b>${overall}</b> · 价 <b style="color:var(--gold)">${p.price}万</b>
+          <button data-buy="${p.name}" ${canBuy?'':'disabled'}>购入</button>
+        </span>
+      </div>`;
+    }).join('')
+  }</div>
+  <button class="btn ghost" id="refreshMarket">🔄 刷新名单（每轮免费 1 次）</button>`;
+  v.querySelectorAll('[data-buy]').forEach(b => b.onclick = ()=>{
+    const name = b.dataset.buy;
+    const p = S.market.find(x => x.name === name);
+    if(!p) return;
+    if(S.my.budget < p.price){ toast('资金不足'); return; }
+    if(S.my.players.length >= 20){ toast('阵容已满（20人上限）'); return; }
+    S.my.budget -= p.price;
+    S.my.players.push(p);
+    S.market = S.market.filter(x => x.name !== name);
+    save(); renderMarket(); renderHeader();
+    toast(`已签下 ${p.name}`);
+  });
+  $('#refreshMarket').onclick = ()=>{
+    S.market = refreshMarket();
+    save(); renderMarket();
+    toast('市场已刷新');
+  };
+}
+
+function renderTable(){
+  const v = $('#view-table');
+  const rows = Object.entries(S.lg.table).map(([n,t]) => ({n, ...t}));
+  rows.sort((a,b) => b.pts - a.pts || (b.gf-b.ga) - (a.gf-a.ga) || b.gf - a.gf);
+  rows.forEach((r,i) => r.rank = i+1);
+  v.innerHTML = `<div class="card"><h2>🏆 积分榜</h2>
+    <table>
+      <tr><th>#</th><th>队</th><th>赛</th><th>胜</th><th>平</th><th>负</th><th>进</th><th>失</th><th>分</th></tr>
+      ${rows.map(r => `<tr>
+        <td>${r.rank}</td>
+        <td class="team ${r.n===S.my.name?'me':''}">${r.n}</td>
+        <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>
+        <td>${r.gf}</td><td>${r.ga}</td><td><b style="color:var(--gold)">${r.pts}</b></td>
+      </tr>`).join('')}
+    </table>
+  </div>
+  <div class="card"><h2>📅 赛程</h2>${
+    S.lg.fixtures.map(f => {
+      const done = f.round < S.round;
+      const cur = f.round === S.round;
+      return `<div class="row" style="${cur?'color:var(--gold)':''}">
+        <span>第 ${f.round} 轮 ${f.home?'（主）':'（客）'}</span>
+        <span>${S.my.name} vs ${f.opp} ${done?'✓':cur?'← 当前':''}</span>
+      </div>`;
+    }).join('')
+  }</div>`;
+}
+
+function renderAll(){
+  renderHeader(); renderSquad(); renderTactics(); renderMarket(); renderTable();
+}
+
+/* ============ Toast ============ */
+let toastT = null;
+function toast(msg){
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+/* ============ 下一场比赛 ============ */
+$('#nextMatch').onclick = async () => {
+  if(S.round > 7){
+    showSeasonEnd();
+    return;
+  }
+  const fx = S.lg.fixtures[S.round - 1];
+  const opp = S.lg.teams.find(t => t.name === fx.opp);
+  // 体能消耗预告
+  $('#nextMatch').disabled = true;
+  $('#nextMatch').textContent = '⚽ 比赛进行中...';
+
+  const res = await simulateMatch(S.my, fx.opp, opp.str, fx.home);
+  showMatchResult(fx, opp, res);
+};
+
+function showMatchResult(fx, opp, res){
+  $('#matchTitle').textContent = `第 ${S.round} 轮 · ${fx.home?'主':'客'}场 vs ${fx.opp}`;
+  $('#matchScore').innerHTML = `
+    <div>${S.my.name}<br><span style="font-size:14px;color:var(--dim)">${res.me.atk}攻 / ${res.me.def}守</span></div>
+    <div class="vs">VS</div>
+    <div>${fx.opp}<br><span style="font-size:14px;color:var(--dim)">${opp.str} 评级</span></div>
+    <div style="margin-left:20px; color:var(--gold)">${res.myScore} : ${res.oppScore}</div>
+  `;
+  $('#matchEvents').innerHTML = res.events.length ?
+    res.events.map(e => `<div class="${e.side==='me'?'goal':''}"><span class="min">${e.min}'</span>${e.side==='me'?'⚽ ':''}${e.text}</div>`).join('')
+    : '<div class="empty">90 分钟闷战，0-0 收场</div>';
+
+  // 更新积分榜
+  const my = S.lg.table[S.my.name], ot = S.lg.table[fx.opp];
+  my.p++; ot.p++;
+  my.gf += res.myScore; my.ga += res.oppScore;
+  ot.gf += res.oppScore; ot.ga += res.myScore;
+  if(res.myScore > res.oppScore){ my.w++; my.pts += 3; ot.l++; }
+  else if(res.myScore < res.oppScore){ my.l++; ot.w++; ot.pts += 3; }
+  else { my.d++; my.pts++; ot.d++; ot.pts++; }
+
+  // 体能消耗
+  const xi = pickStartingXI(S.my.players);
+  xi.forEach(p => { p.sta = Math.max(30, p.sta - rand(8, 18)); });
+  // 随机小伤停概率
+  if(Math.random() < 0.25 && xi.length){
+    const v = pick(xi); v.inj = 1;
+    toast(`${v.name} 受伤下场，下轮缺阵`);
+  }
+  // 已伤的下一轮恢复
+  S.my.players.forEach(p => { if(p.inj === 1) p.inj = 0; });
+
+  S.round++;
+  // 刷新市场
+  S.market = refreshMarket();
+  // 每 2 轮发奖金
+  if(S.round <= 7 && S.round % 2 === 0){
+    S.my.budget += 80;
+    toast('赞助到账 +80 万');
+  }
+
+  save(); renderAll();
+  $('#matchModal').classList.add('show');
+
+  $('#closeMatch').onclick = () => {
+    $('#matchModal').classList.remove('show');
+    $('#nextMatch').disabled = false;
+    if(S.round > 7){
+      $('#nextMatch').textContent = '🏆 查看赛季结算';
+    } else {
+      $('#nextMatch').textContent = '▶ 进入下一场比赛';
+    }
+  };
+}
+
+function showSeasonEnd(){
+  const rows = Object.entries(S.lg.table).map(([n,t]) => ({n, ...t}));
+  rows.sort((a,b) => b.pts - a.pts || (b.gf-b.ga) - (a.gf-a.ga) || b.gf - a.gf);
+  const myRank = rows.findIndex(r => r.n === S.my.name) + 1;
+  const me = S.lg.table[S.my.name];
+  let title, msg;
+  if(myRank === 1){ title = '🥇 夺冠！'; msg = `${S.my.name} 以 ${me.pts} 分问鼎联赛冠军！传奇教头诞生。`; }
+  else if(myRank <= 3){ title = '🏅 跻身三甲'; msg = `${myRank} 名完赛，${me.pts} 分。下赛季补强锋线，冠军可期。`; }
+  else if(myRank <= 5){ title = '🎯 中游收尾'; msg = `${myRank} 名，${me.pts} 分。稳健但缺少爆发力。`; }
+  else { title = '😞 赛季失利'; msg = `${myRank} 名，${me.pts} 分。是时候重组阵容了。`; }
+  $('#seasonTitle').textContent = title;
+  $('#seasonBody').innerHTML = `<p style="margin-bottom:10px">${msg}</p>
+    <table><tr><th>#</th><th>队</th><th>胜平负</th><th>进/失</th><th>分</th></tr>
+    ${rows.map(r => `<tr><td>${rows.indexOf(r)+1}</td><td class="team ${r.n===S.my.name?'me':''}">${r.n}</td><td>${r.w}-${r.d}-${r.l}</td><td>${r.gf}/${r.ga}</td><td><b>${r.pts}</b></td></tr>`).join('')}
+    </table>`;
+  $('#seasonModal').classList.add('show');
+  $('#newSeason').onclick = () => {
+    $('#seasonModal').classList.remove('show');
+    S = initState();
+    save(); renderAll();
+    $('#nextMatch').textContent = '▶ 进入下一场比赛';
+    $('#nextMatch').disabled = false;
+    toast('新赛季开始');
+  };
+}
+
+/* ============ Tab 切换 ============ */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  document.querySelectorAll('.view').forEach(v => v.style.display = 'none');
+  $('#view-' + b.dataset.tab).style.display = 'block';
+});
+
+/* ============ 启动 ============ */
+S = load();
+if(!S || !S.my || !S.lg){
+  S = initState();
+  save();
+}
+renderAll();
+if(S.round > 7){
+  $('#nextMatch').textContent = '🏆 查看赛季结算';
+}
+</script>
+</body>
+</html>
