@@ -47,6 +47,16 @@
   .events div { padding: 4px 0; border-bottom: 1px dashed var(--line2); }
   .events div:last-child { border: none; }
   .events .min { color: var(--gold); font-weight: bold; margin-right: 8px; }
+  .modal.wide { max-width: 660px; }
+  .pitch-hud { display:flex; align-items:center; justify-content:space-between; padding: 10px 14px; border-bottom: 1px solid var(--line2); font-size: 13px; }
+  .pitch-hud .sc { font-size: 22px; font-weight: bold; color: var(--gold); letter-spacing: 1px; text-align:center; line-height:1.15; }
+  .pitch-hud .clock { font-size: 11px; color: var(--dim); font-weight: normal; letter-spacing: 0; }
+  .pitch-wrap { background: #0b1a11; padding: 6px; }
+  #pitchCanvas { display:block; width:100%; height:auto; border-radius: 6px; background: var(--pitch); }
+  .pitch-ctrl { display:flex; gap:8px; padding: 8px 14px 0; }
+  .pitch-ctrl button { flex:1; padding:8px; background: var(--card2); border:1px solid var(--line2); color: var(--ink); border-radius:6px; font-size:12px; cursor:pointer; }
+  .pitch-ctrl button:active { background: var(--pitch-d); }
+  #matchEvents { max-height: 130px; }
   .credit { text-align:center; color: var(--dim); font-size: 11px; padding: 14px 0; }
   .credit a { color: var(--dim); }
   .empty { text-align:center; color: var(--dim); padding: 20px; font-size: 13px; }
@@ -110,9 +120,18 @@
 </div>
 
 <div class="modal-bg" id="matchModal">
-  <div class="modal">
+  <div class="modal wide">
     <h3 id="matchTitle">比赛</h3>
-    <div class="score" id="matchScore"></div>
+    <div class="pitch-hud">
+      <span id="hudHome">主队</span>
+      <span class="sc"><span id="hudScore">0 : 0</span><br><span class="clock" id="hudClock">0'</span></span>
+      <span id="hudAway" style="text-align:right">客队</span>
+    </div>
+    <div class="pitch-wrap"><canvas id="pitchCanvas" width="720" height="450"></canvas></div>
+    <div class="pitch-ctrl">
+      <button id="speedBtn">速度 1x</button>
+      <button id="skipBtn">⏩ 跳到结束</button>
+    </div>
     <div class="events" id="matchEvents"></div>
     <button class="btn" id="closeMatch">继续</button>
   </div>
@@ -405,8 +424,341 @@ function simulateMatch(home, away){
       events.push({ min, side:'away', text:`${sc.name}（${away.name}）破门！` });
     }
   }
-  return { hs, as, events, he, ae };
+  return { hs, as, events, he, ae, hxi, axi };
 }
+
+/* ============ 球场动画引擎 ============ */
+const PITCH = (() => {
+  const CW = 720, CH = 450, MX = 22, MY = 16;
+  const HOME_C = '#4a90d9', AWAY_C = '#e25555';
+  const GOLD = '#f4c542', INK = '#e8f0ea';
+  const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+
+  let cv = null, ctx = null, raf = null, A = null;
+
+  const SLOTS = {
+    GK:  [[0.05, 0.50]],
+    DEF: [[0.19, 0.15], [0.19, 0.38], [0.19, 0.62], [0.19, 0.85]],
+    MID: [[0.37, 0.17], [0.37, 0.39], [0.37, 0.61], [0.37, 0.83]],
+    FWD: [[0.52, 0.35], [0.52, 0.65]]
+  };
+
+  const X = n => MX + n * (CW - 2 * MX);
+  const Y = n => MY + n * (CH - 2 * MY);
+  const dist2 = (p, b) => (p.x - b.x) ** 2 + (p.y - b.y) ** 2;
+
+  function buildSide(xi, team){
+    const used = { GK:0, DEF:0, MID:0, FWD:0 };
+    return (xi || []).map(p => {
+      const arr = SLOTS[p.pos] || SLOTS.MID;
+      const i = used[p.pos] || 0;
+      used[p.pos] = i + 1;
+      const slot = arr[i % arr.length];
+      let x = slot[0] + (Math.random() - 0.5) * 0.02;
+      let y = slot[1] + (Math.random() - 0.5) * 0.03;
+      if(team === 1) x = 1 - x;
+      return {
+        name: p.name || '球员', num: (p.num == null ? '' : p.num),
+        pos: p.pos || 'MID', team,
+        hx: x, hy: y, x, y,
+        ph: Math.random() * Math.PI * 2,
+        spd: 0.85 + Math.random() * 0.45
+      };
+    });
+  }
+
+  /* ---------- 绘制 ---------- */
+  function drawField(){
+    for(let i = 0; i < 12; i++){
+      ctx.fillStyle = i % 2 ? '#1e6b3a' : '#1a6034';
+      ctx.fillRect(i * CW / 12, 0, CW / 12 + 1, CH);
+    }
+    const L = MX, T = MY, R = CW - MX, B = CH - MY;
+    ctx.strokeStyle = 'rgba(255,255,255,.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(L, T, R - L, B - T);
+    ctx.beginPath(); ctx.moveTo(CW / 2, T); ctx.lineTo(CW / 2, B); ctx.stroke();
+    ctx.beginPath(); ctx.arc(CW / 2, CH / 2, 56, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(CW / 2, CH / 2, 3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.fill();
+    const pw = 0.135 * CW, ph = 0.58 * CH;
+    ctx.strokeRect(L, CH / 2 - ph / 2, pw, ph);
+    ctx.strokeRect(R - pw, CH / 2 - ph / 2, pw, ph);
+    const sw = pw * 0.42, sh = ph * 0.48;
+    ctx.strokeRect(L, CH / 2 - sh / 2, sw, sh);
+    ctx.strokeRect(R - sw, CH / 2 - sh / 2, sw, sh);
+    const gw = 0.12 * CH;
+    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(255,255,255,.85)';
+    ctx.beginPath(); ctx.moveTo(L, CH / 2 - gw); ctx.lineTo(L, CH / 2 + gw); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(R, CH / 2 - gw); ctx.lineTo(R, CH / 2 + gw); ctx.stroke();
+  }
+
+  function drawPlayer(p){
+    const x = X(p.x), y = Y(p.y);
+    const r = p.pos === 'GK' ? 8 : 6.6;
+    ctx.beginPath(); ctx.ellipse(x, y + r * 0.9, r * 0.95, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = p.team === 0 ? HOME_C : AWAY_C; ctx.fill();
+    ctx.lineWidth = 1.4; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke();
+    if(p.num !== ''){
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 8px ' + FONT;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(p.num), x, y + 0.5);
+    }
+  }
+
+  function drawBall(){
+    const x = X(A.ball.x), y = Y(A.ball.y);
+    ctx.beginPath(); ctx.ellipse(x, y + 5, 4.4, 2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.stroke();
+  }
+
+  function drawGoalBanner(){
+    const k = 1 - A.goalT / 1.7;
+    if(k < 0.22){
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.5 * (1 - k / 0.22)).toFixed(3) + ')';
+      ctx.fillRect(0, 0, CW, CH);
+    }
+    const appear = Math.max(0, Math.min(1, (k - 0.15) * 3));
+    if(appear <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = appear;
+    ctx.fillStyle = 'rgba(6,16,10,.8)';
+    ctx.fillRect(0, CH / 2 - 56, CW, 112);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = GOLD; ctx.font = 'bold 48px ' + FONT;
+    ctx.fillText('GOAL!', CW / 2, CH / 2 - 14);
+    ctx.fillStyle = INK; ctx.font = 'bold 16px ' + FONT;
+    const nm = A.goalSide === 0 ? A.home.name : A.away.name;
+    ctx.fillText(A.scorer + '  ·  ' + nm + '   ' + A.score[0] + ' - ' + A.score[1], CW / 2, CH / 2 + 28);
+    ctx.restore();
+  }
+
+  function render(){
+    ctx.clearRect(0, 0, CW, CH);
+    drawField();
+    A.players.slice().sort((p, q) => p.y - q.y).forEach(drawPlayer);
+    drawBall();
+    if(A.goalT > 0) drawGoalBanner();
+  }
+
+  /* ---------- 状态推进 ---------- */
+  function movePlayers(dt){
+    const a = A;
+    const tt = performance.now() / 1000;
+    const chase = { 0: [], 1: [] };
+    [0, 1].forEach(tm => {
+      chase[tm] = a.players
+        .filter(p => p.team === tm && p.pos !== 'GK')
+        .sort((p, q) => dist2(p, a.ball) - dist2(q, a.ball))
+        .slice(0, 2);
+    });
+
+    a.players.forEach(p => {
+      const dir = p.team === 0 ? 1 : -1;
+      let tx, ty;
+      if(p.pos === 'GK'){
+        tx = p.hx - dir * 0.012;
+        ty = 0.5 + (a.ball.y - 0.5) * 0.32;
+      } else {
+        const attacking = p.team === a.possession;
+        let shift = attacking ? 0.09 : -0.03;
+        if(a.goalT > 0) shift = p.team === a.goalSide ? -0.05 : 0.02;
+        tx = p.hx + dir * shift + Math.sin(tt * 0.8 * p.spd + p.ph) * 0.022;
+        ty = p.hy + Math.cos(tt * 1.05 * p.spd + p.ph * 1.6) * 0.028;
+        if(chase[p.team].indexOf(p) >= 0 && a.goalT <= 0){
+          tx = a.ball.x - dir * 0.012;
+          ty = a.ball.y;
+        }
+      }
+      tx = Math.max(0.03, Math.min(0.97, tx));
+      ty = Math.max(0.06, Math.min(0.94, ty));
+      const k = Math.min(1, dt * 2.6 * p.spd);
+      p.x += (tx - p.x) * k;
+      p.y += (ty - p.y) * k;
+    });
+  }
+
+  function stepBall(dt){
+    const a = A;
+    const k = Math.min(1, dt * a.ball.spd);
+    a.ball.x += (a.ball.tx - a.ball.x) * k;
+    a.ball.y += (a.ball.ty - a.ball.y) * k;
+  }
+
+  function passBall(){
+    const a = A;
+    if(Math.random() < 0.24) a.possession = 1 - a.possession;
+    const team = a.possession, dir = team === 0 ? 1 : -1;
+    const mates = a.players.filter(p => p.team === team && p.pos !== 'GK');
+    if(!mates.length) return;
+    const sorted = mates.slice().sort((p, q) => (p.x - q.x) * dir * -1);
+    const pool = sorted.slice(0, Math.max(1, Math.min(6, sorted.length)));
+    const t = pool[Math.floor(Math.random() * pool.length)];
+    if(Math.random() < 0.22){
+      a.ball.tx = Math.max(0.05, Math.min(0.95, t.x + dir * 0.13));
+      a.ball.ty = Math.max(0.14, Math.min(0.86, t.y + (Math.random() - 0.5) * 0.32));
+      a.ball.spd = 4.2;
+    } else {
+      a.ball.tx = t.x; a.ball.ty = t.y;
+      a.ball.spd = 6.5 + Math.random() * 2.5;
+    }
+  }
+
+  function appendEvent(e){
+    const cls = e.side === 'home' ? 'color:#fff' : 'color:var(--dim)';
+    const box = $('#matchEvents');
+    box.insertAdjacentHTML('beforeend',
+      `<div><span class="min">${e.min}'</span><span style="${cls}">⚽ ${e.text}</span></div>`);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function kickoffGoal(e){
+    const a = A;
+    a.goalSide = e.side === 'home' ? 0 : 1;
+    a.score[a.goalSide]++;
+    a.scorer = String(e.text || '').split('（')[0] || '球员';
+    a.ball.tx = a.goalSide === 0 ? 0.995 : 0.005;
+    a.ball.ty = 0.5;
+    a.ball.spd = 3.4;
+    a.goalT = 1.7;
+    $('#hudScore').textContent = a.score[0] + ' : ' + a.score[1];
+    appendEvent(e);
+  }
+
+  function finish(){
+    const a = A;
+    if(a.done) return;
+    a.done = true;
+    a.clock = 90;
+    $('#hudClock').textContent = "90'";
+    const h = a.score[0], v = a.score[1];
+    const txt = h > v ? a.home.name + ' 获胜！' : h < v ? a.away.name + ' 获胜！' : '双方战平';
+    const box = $('#matchEvents');
+    box.insertAdjacentHTML('beforeend',
+      `<div style="text-align:center;color:var(--gold);padding:8px 0;border:none">全场结束 · ${txt}</div>`);
+    box.scrollTop = box.scrollHeight;
+    $('#skipBtn').disabled = true;
+    $('#closeMatch').textContent = '继续';
+  }
+
+  function update(dt){
+    const a = A;
+
+    if(a.goalT > 0){
+      a.goalT -= dt;
+      movePlayers(dt);
+      stepBall(dt);
+      if(a.goalT <= 0){
+        a.goalT = 0;
+        a.ball.x = 0.5; a.ball.y = 0.5;
+        a.ball.tx = 0.5; a.ball.ty = 0.5; a.ball.spd = 6.5;
+        a.possession = 1 - a.goalSide;
+        a.passT = 0.7;
+      }
+      return;
+    }
+    if(a.done) return;
+
+    a.clock += dt * a.speed;
+    if(a.clock > 90) a.clock = 90;
+
+    while(a.evIdx < a.events.length && a.events[a.evIdx].min <= a.clock){
+      kickoffGoal(a.events[a.evIdx]);
+      a.evIdx++;
+      break;
+    }
+
+    if(a.goalT <= 0){
+      a.passT -= dt;
+      if(a.passT <= 0){ passBall(); a.passT = 0.45 + Math.random() * 0.8; }
+      stepBall(dt);
+      movePlayers(dt);
+      const m = Math.floor(a.clock);
+      if(m !== a.lastMin){ a.lastMin = m; $('#hudClock').textContent = m + "'"; }
+      if(a.clock >= 90) finish();
+    }
+  }
+
+  function frame(ts){
+    if(!A) return;
+    const dt = A.last ? Math.min(0.06, (ts - A.last) / 1000) : 0.016;
+    A.last = ts;
+    update(dt);
+    render();
+    raf = A && !A.done ? requestAnimationFrame(frame) : null;
+  }
+
+  /* ---------- 对外接口 ---------- */
+  function start(home, away, res){
+    stop();
+    cv = $('#pitchCanvas');
+    if(!cv) return;
+    cv.width = CW; cv.height = CH;
+    ctx = cv.getContext('2d');
+
+    const hxi = (res.hxi && res.hxi.length) ? res.hxi : pickStartingXI(home.players || []);
+    const axi = (res.axi && res.axi.length) ? res.axi : pickStartingXI(away.players || []);
+
+    A = {
+      home, away, he: res.he, ae: res.ae,
+      players: [...buildSide(hxi, 0), ...buildSide(axi, 1)],
+      events: (res.events || []).slice().sort((p, q) => p.min - q.min),
+      evIdx: 0, clock: 0, speed: 3,
+      score: [0, 0], possession: 0,
+      passT: 0.5, goalT: 0, goalSide: -1, scorer: '',
+      ball: { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, spd: 6.5 },
+      done: false, last: 0, lastMin: -1
+    };
+
+    $('#hudHome').textContent = home.name;
+    $('#hudAway').textContent = away.name;
+    $('#hudScore').textContent = '0 : 0';
+    $('#hudClock').textContent = "0'";
+    $('#matchEvents').innerHTML = '';
+    $('#speedBtn').textContent = '速度 1x';
+    $('#skipBtn').disabled = false;
+    $('#closeMatch').textContent = '继续';
+
+    render();
+    raf = requestAnimationFrame(frame);
+  }
+
+  function stop(){
+    if(raf){ cancelAnimationFrame(raf); raf = null; }
+    A = null;
+  }
+
+  function skip(){
+    const a = A;
+    if(!a || a.done) return;
+    for(let i = a.evIdx; i < a.events.length; i++){
+      const e = a.events[i];
+      a.score[e.side === 'home' ? 0 : 1]++;
+      appendEvent(e);
+    }
+    a.evIdx = a.events.length;
+    a.goalT = 0;
+    a.clock = 90;
+    $('#hudScore').textContent = a.score[0] + ' : ' + a.score[1];
+    render();
+    finish();
+  }
+
+  function cycleSpeed(){
+    if(!A) return;
+    const seq = [3, 6, 12];
+    const i = seq.indexOf(A.speed);
+    A.speed = seq[(i + 1) % seq.length];
+    $('#speedBtn').textContent = '速度 ' + (A.speed / 3) + 'x';
+  }
+
+  return { start, stop, skip, cycleSpeed };
+})();
 
 /* ============ 视图切换 ============ */
 function showView(name){
@@ -708,17 +1060,13 @@ function renderBattle(){
     save();
 
     $('#matchTitle').textContent = `${h.name} vs ${a.name}`;
-    $('#matchScore').innerHTML = `
-      <div style="font-size:15px">${h.name}<br><span style="font-size:11px;color:var(--dim)">攻 ${res.he.atk|0} / 守 ${res.he.def|0}</span></div>
-      <div class="vs">VS</div>
-      <div style="font-size:15px">${a.name}<br><span style="font-size:11px;color:var(--dim)">攻 ${res.ae.atk|0} / 守 ${res.ae.def|0}</span></div>
-      <div style="margin-left:16px; color:var(--gold); font-size:30px">${res.hs} : ${res.as}</div>`;
-    $('#matchEvents').innerHTML = res.events.length ?
-      res.events.map(e => `<div><span class="min">${e.min}'</span><span style="${e.side==='home'?'color:#fff':'color:var(--dim)'}">${e.side==='home'?'⚽ ':''}${e.text}</span></div>`).join('')
-      : '<div class="empty">90 分钟闷战，0-0 收场</div>';
     $('#matchModal').classList.add('show');
+    PITCH.start(h, a, res);
 
+    $('#skipBtn').onclick = () => PITCH.skip();
+    $('#speedBtn').onclick = () => PITCH.cycleSpeed();
     $('#closeMatch').onclick = () => {
+      PITCH.stop();
       $('#matchModal').classList.remove('show');
       renderTeams();
     };
