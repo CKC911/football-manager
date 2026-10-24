@@ -174,6 +174,7 @@
     </div>
     <div class="pitch-wrap"><canvas id="pitchCanvas" width="720" height="450"></canvas></div>
     <div class="pitch-ctrl">
+      <button id="viewBtn">🎥 3D 转播</button>
       <button id="speedBtn">速度 1x</button>
       <button id="skipBtn">⏩ 跳到结束</button>
     </div>
@@ -507,49 +508,128 @@ function simulateMatch(home, away){
   return { hs, as, events, he, ae, hxi, axi };
 }
 
-/* ============ 球场动画引擎 ============ */
+/* ============ 球场渲染引擎：2D 俯视 / 3D 转播 ============ */
 const PITCH = (() => {
   const CW = 720, CH = 450, MX = 22, MY = 16;
-  const HOME_C = '#4a90d9', AWAY_C = '#e25555';
+  const HOME_C = '#3d7ee8', AWAY_C = '#e04b4b';
   const GOLD = '#f4c542', INK = '#e8f0ea';
   const FONT = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
 
-  let cv = null, ctx = null, raf = null, A = null;
+  /* 世界尺寸（米） */
+  const PL = 105, PW = 68;
+  const GOAL_H = 2.44, GW = 7.32, NET_D = 2.0, NET_H = 1.9;
+  const XW = n => n * PL, ZW = n => (n - 0.5) * PW;
+
+  /* 3D 相机 */
+  const CAMH = 16, CAMD = 42, CAMTZ = 4, FOV = 40 * Math.PI / 180;
+
+  let cv = null, ctx = null, raf = null, A = null, dpr = 1, mode3d = true;
 
   const SLOTS = {
-    GK:  [[0.05, 0.50]],
-    DEF: [[0.19, 0.15], [0.19, 0.38], [0.19, 0.62], [0.19, 0.85]],
-    MID: [[0.37, 0.17], [0.37, 0.39], [0.37, 0.61], [0.37, 0.83]],
-    FWD: [[0.52, 0.35], [0.52, 0.65]]
+    GK:  [[0.055, 0.50]],
+    DEF: [[0.20, 0.16], [0.20, 0.38], [0.20, 0.62], [0.20, 0.84]],
+    MID: [[0.40, 0.18], [0.40, 0.40], [0.40, 0.60], [0.40, 0.82]],
+    FWD: [[0.60, 0.34], [0.60, 0.66]]
   };
 
-  const X = n => MX + n * (CW - 2 * MX);
-  const Y = n => MY + n * (CH - 2 * MY);
-  const dist2 = (p, b) => (p.x - b.x) ** 2 + (p.y - b.y) ** 2;
+  /* ---------- 向量 & 投影 ---------- */
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
-  function buildSide(xi, team){
-    const used = { GK:0, DEF:0, MID:0, FWD:0 };
+  const V = { p: [0, 0, 0], f: [0, 0, -1], r: [1, 0, 0], u: [0, 1, 0], focal: 618 };
+
+  function setCam(pos, tgt) {
+    V.p = pos;
+    V.f = unit(sub(tgt, pos));
+    V.r = unit(cross(V.f, [0, 1, 0]));
+    V.u = cross(V.r, V.f);
+    V.focal = (CH / 2) / Math.tan(FOV / 2);
+  }
+
+  function pp(x, y, z) {
+    const dx = x - V.p[0], dy = y - V.p[1], dz = z - V.p[2];
+    const cz = dx * V.f[0] + dy * V.f[1] + dz * V.f[2];
+    if (cz < 2) return null;
+    const k = V.focal / cz;
+    return {
+      x: CW / 2 + (dx * V.r[0] + dy * V.r[1] + dz * V.r[2]) * k,
+      y: CH / 2 - (dx * V.u[0] + dy * V.u[1] + dz * V.u[2]) * k,
+      k: k, d: cz
+    };
+  }
+
+  function line3(x1, y1, z1, x2, y2, z2, wm, color, alpha) {
+    const a = pp(x1, y1, z1), b = pp(x2, y2, z2);
+    if (!a || !b) return;
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(0.8, wm * (a.k + b.k) / 2);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  function quad3(pts, color, alpha) {
+    const ps = [];
+    for (let i = 0; i < pts.length; i++) {
+      const q = pp(pts[i][0], pts[i][1], pts[i][2]);
+      if (!q) return false;
+      ps.push(q);
+    }
+    ctx.globalAlpha = alpha == null ? 1 : alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(ps[0].x, ps[0].y);
+    for (let i = 1; i < ps.length; i++) ctx.lineTo(ps[i].x, ps[i].y);
+    ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+    return true;
+  }
+
+  /* ---------- 看台人群（固定随机，帧间不闪） ---------- */
+  const CROWD = [];
+  (function () {
+    let s = 20261024;
+    const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
+    for (let i = 0; i < 2400; i++) {
+      const u = rnd(), t = rnd();
+      CROWD.push({
+        x: -34 + u * 173,
+        y: 2.4 + t * 14.4,
+        z: -38.8 - t * 21.2,
+        c: rnd(), s: 0.8 + rnd() * 0.7
+      });
+    }
+    CROWD.sort((a, b) => b.z - a.z);
+  })();
+
+  function buildSide(xi, team) {
+    const used = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
     return (xi || []).map(p => {
       const arr = SLOTS[p.pos] || SLOTS.MID;
       const i = used[p.pos] || 0;
       used[p.pos] = i + 1;
       const slot = arr[i % arr.length];
-      let x = slot[0] + (Math.random() - 0.5) * 0.02;
-      let y = slot[1] + (Math.random() - 0.5) * 0.03;
-      if(team === 1) x = 1 - x;
+      let x = slot[0] + (Math.random() - 0.5) * 0.03;
+      let y = slot[1] + (Math.random() - 0.5) * 0.04;
+      if (team === 1) x = 1 - x;
       return {
         name: p.name || '球员', num: (p.num == null ? '' : p.num),
         pos: p.pos || 'MID', team,
-        hx: x, hy: y, x, y,
-        ph: Math.random() * Math.PI * 2,
-        spd: 0.85 + Math.random() * 0.45
+        hx: x, hy: y, x, y, px: x, py: y,
+        runT: 0, spd: 0.85 + Math.random() * 0.45,
+        ph: Math.random() * Math.PI * 2
       };
     });
   }
 
-  /* ---------- 绘制 ---------- */
-  function drawField(){
-    for(let i = 0; i < 12; i++){
+  /* ================= 2D 俯视 ================= */
+  const X = n => MX + n * (CW - 2 * MX);
+  const Y = n => MY + n * (CH - 2 * MY);
+  const dist2 = (p, b) => (p.x - b.x) ** 2 + (p.y - b.y) ** 2;
+
+  function drawField() {
+    for (let i = 0; i < 12; i++) {
       ctx.fillStyle = i % 2 ? '#1e6b3a' : '#1a6034';
       ctx.fillRect(i * CW / 12, 0, CW / 12 + 1, CH);
     }
@@ -573,7 +653,7 @@ const PITCH = (() => {
     ctx.beginPath(); ctx.moveTo(R, CH / 2 - gw); ctx.lineTo(R, CH / 2 + gw); ctx.stroke();
   }
 
-  function drawPlayer(p){
+  function drawPlayer2D(p) {
     const x = X(p.x), y = Y(p.y);
     const r = p.pos === 'GK' ? 8 : 6.6;
     ctx.beginPath(); ctx.ellipse(x, y + r * 0.9, r * 0.95, r * 0.42, 0, 0, Math.PI * 2);
@@ -581,14 +661,14 @@ const PITCH = (() => {
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fillStyle = p.team === 0 ? HOME_C : AWAY_C; ctx.fill();
     ctx.lineWidth = 1.4; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke();
-    if(p.num !== ''){
+    if (p.num !== '') {
       ctx.fillStyle = '#fff'; ctx.font = 'bold 8px ' + FONT;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(String(p.num), x, y + 0.5);
     }
   }
 
-  function drawBall(){
+  function drawBall2D() {
     const x = X(A.ball.x), y = Y(A.ball.y);
     ctx.beginPath(); ctx.ellipse(x, y + 5, 4.4, 2, 0, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(0,0,0,.32)'; ctx.fill();
@@ -597,37 +677,359 @@ const PITCH = (() => {
     ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.stroke();
   }
 
-  function drawGoalBanner(){
+  function render2D() {
+    drawField();
+    A.players.slice().sort((p, q) => p.y - q.y).forEach(drawPlayer2D);
+    drawBall2D();
+  }
+
+  /* ================= 3D 转播 ================= */
+  function drawSky3D() {
+    const g = ctx.createLinearGradient(0, 0, 0, CH * 0.6);
+    g.addColorStop(0, '#060c12');
+    g.addColorStop(1, '#0d1d25');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, CW, CH);
+
+    // 顶棚（含顶灯带）
+    quad3([[-40, 28, -56], [145, 28, -56], [145, 32.5, -42], [-40, 32.5, -42]], '#070d13');
+    line3(-40, 27.6, -55.4, 145, 27.6, -55.4, 1.1, 'rgba(255,248,220,.55)');
+    // 看台座席
+    quad3([[-40, 2.4, -37.4], [145, 2.4, -37.4], [145, 17.2, -57], [-40, 17.2, -57]], '#253744');
+    // 横向走道
+    [0.42, 0.74].forEach(t => {
+      const y = 2.4 + t * 14.8, z = -37.4 - t * 19.6;
+      line3(-40, y, z, 145, y, z, 0.55, 'rgba(120,150,170,.30)');
+    });
+    // 台阶线
+    for (let i = 1; i < 16; i++) {
+      const t = i / 16;
+      line3(-40, 2.4 + t * 14.8, -37.4 - t * 19.6, 145, 2.4 + t * 14.8, -37.4 - t * 19.6,
+        0.07, 'rgba(140,175,195,.12)', 1);
+    }
+    // 人群（按色分桶批量填充，性能更好）
+    const CB = [[], [], [], [], []];
+    for (let i = 0; i < CROWD.length; i++) {
+      const c = CROWD[i];
+      const q = pp(c.x, c.y, c.z);
+      if (!q || q.y < -6 || q.y > CH) continue;
+      const r = Math.max(0.9, 0.34 * q.k * c.s);
+      const b = c.c > 0.95 ? 0 : c.c > 0.7 ? 1 : c.c > 0.46 ? 2 : c.c > 0.24 ? 3 : 4;
+      CB[b].push(q.x - r * 0.5, q.y - r * 0.55, r, r * 1.2);
+    }
+    const CC = ['rgba(248,208,86,.85)', 'rgba(216,228,238,.6)', 'rgba(150,182,204,.48)',
+      'rgba(92,124,146,.5)', 'rgba(54,80,98,.55)'];
+    for (let b = 0; b < 5; b++) {
+      const arr = CB[b];
+      if (!arr.length) continue;
+      ctx.fillStyle = CC[b];
+      ctx.beginPath();
+      for (let j = 0; j < arr.length; j += 4) ctx.rect(arr[j], arr[j + 1], arr[j + 2], arr[j + 3]);
+      ctx.fill();
+    }
+    // 场外草地
+    quad3([[-40, 0, 34], [145, 0, 34], [145, 0, -37.4], [-40, 0, -37.4]], '#123a22');
+    // 广告牌
+    const ADS = ['#17498c', '#c2382f', '#e9eef2', '#1d7048', '#d99a15', '#5d3a8a'];
+    for (let i = 0; i < 19; i++) {
+      const x0 = -10 + i * 7, x1 = x0 + 7;
+      quad3([[x0, 0, -37.4], [x1, 0, -37.4], [x1, 0.95, -37.4], [x0, 0.95, -37.4]], ADS[i % ADS.length]);
+      line3(x0, 0.95, -37.4, x1, 0.95, -37.4, 0.05, 'rgba(0,0,0,.5)');
+    }
+    // 看台前墙
+    quad3([[-40, 0.95, -37.4], [145, 0.95, -37.4], [145, 2.4, -37.4], [-40, 2.4, -37.4]], '#101c24');
+  }
+
+  function drawFog3D() {
+    // 地平线附近的大气雾 + 近景压暗（增强纵深）
+    let g = ctx.createLinearGradient(0, 0, 0, CH * 0.62);
+    g.addColorStop(0, 'rgba(9,20,28,.10)');
+    g.addColorStop(0.30, 'rgba(9,20,28,.20)');
+    g.addColorStop(1, 'rgba(9,20,28,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH * 0.62);
+
+    g = ctx.createLinearGradient(0, CH * 0.62, 0, CH);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,.30)');
+    ctx.fillStyle = g; ctx.fillRect(0, CH * 0.62, CW, CH * 0.38);
+
+    // 顶灯晕
+    g = ctx.createRadialGradient(CW * 0.5, CH * 0.30, 20, CW * 0.5, CH * 0.30, CW * 0.72);
+    g.addColorStop(0, 'rgba(255,255,240,.10)');
+    g.addColorStop(1, 'rgba(255,255,240,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH);
+  }
+
+  function drawPitch3D() {
+    // 草皮条纹
+    const N = 14, bw = PL / N;
+    for (let i = 0; i < N; i++) {
+      const x0 = i * bw, x1 = x0 + bw + 0.05;
+      const lum = i % 2 ? 0 : 1;
+      const r = Math.round(30 + lum * 8 + (i / N) * 6);
+      const g = Math.round(116 + lum * 26 + (i / N) * 10);
+      const b = Math.round(56 + lum * 10 + (i / N) * 6);
+      quad3([[x0, 0, -34], [x1, 0, -34], [x1, 0, 34], [x0, 0, 34]], `rgb(${r},${g},${b})`);
+    }
+    // 边线外投影暗角（增强纵深感）
+    quad3([[-40, 0.02, 34], [-40, 0.02, -38.6], [0, 0.02, -38.6], [0, 0.02, 34]], 'rgba(0,0,0,.26)');
+    quad3([[105, 0.02, 34], [145, 0.02, 34], [145, 0.02, -38.6], [105, 0.02, -38.6]], 'rgba(0,0,0,.26)');
+
+    const LW = 0.14, WHITE = 'rgba(240,250,245,.85)';
+    line3(0, 0, -34, PL, 0, -34, LW, WHITE);
+    line3(0, 0, 34, PL, 0, 34, LW, WHITE);
+    line3(0, 0, -34, 0, 0, 34, LW, WHITE);
+    line3(PL, 0, -34, PL, 0, 34, LW, WHITE);
+    line3(PL / 2, 0, -34, PL / 2, 0, 34, LW, WHITE);
+
+    // 中圈
+    const R = 9.15;
+    let prev = null;
+    for (let i = 0; i <= 40; i++) {
+      const a = i / 40 * Math.PI * 2;
+      const p = [PL / 2 + Math.cos(a) * R, 0, Math.sin(a) * R];
+      if (prev) line3(prev[0], 0, prev[2], p[0], 0, p[2], LW, WHITE);
+      prev = p;
+    }
+    // 禁区 / 小禁区 / 点球点 / 弧线
+    [0, PL].forEach(gx => {
+      const s = gx === 0 ? 1 : -1;
+      const bx0 = gx, bx1 = gx + s * 16.5, bz = 20.16;
+      line3(bx0, 0, -bz, bx1, 0, -bz, LW, WHITE);
+      line3(bx0, 0, bz, bx1, 0, bz, LW, WHITE);
+      line3(bx1, 0, -bz, bx1, 0, bz, LW, WHITE);
+      const gx2 = gx + s * 5.5, gz2 = 9.16;
+      line3(bx0, 0, -gz2, gx2, 0, -gz2, LW, WHITE);
+      line3(bx0, 0, gz2, gx2, 0, gz2, LW, WHITE);
+      line3(gx2, 0, -gz2, gx2, 0, gz2, LW, WHITE);
+      const px = gx + s * 11;
+      ctx.beginPath();
+      const dp = pp(px, 0, 0);
+      if (dp) { ctx.fillStyle = WHITE; ctx.arc(dp.x, dp.y, Math.max(1, 0.18 * dp.k), 0, Math.PI * 2); ctx.fill(); }
+      // 罚球弧
+      let pv = null;
+      for (let i = 0; i <= 18; i++) {
+        const a = -0.95 + (i / 18) * 1.9;
+        const p = [px + Math.cos(a) * R * s, 0, Math.sin(a) * R];
+        if (pv) line3(pv[0], 0, pv[2], p[0], 0, p[2], LW, WHITE);
+        pv = p;
+      }
+    });
+    // 角球弧
+    [[0, -34, 1, 1], [0, 34, 1, -1], [PL, -34, -1, 1], [PL, 34, -1, -1]].forEach(c => {
+      let pv = null;
+      for (let i = 0; i <= 10; i++) {
+        const a = (i / 10) * Math.PI / 2;
+        const p = [c[0] + Math.cos(a) * c[2] * 1.2, 0, c[1] + Math.sin(a) * c[3] * 1.2];
+        if (pv) line3(pv[0], 0, pv[2], p[0], 0, p[2], LW, WHITE);
+        pv = p;
+      }
+      // 角旗
+      line3(c[0], 0, c[1], c[0], 1.6, c[1], 0.07, 'rgba(240,248,252,.9)');
+      const fx = c[0] === 0 ? 0.65 : -0.65;
+      quad3([[c[0], 1.6, c[1]], [c[0], 1.18, c[1]],
+        [c[0] + fx, 1.18, c[1]], [c[0] + fx, 1.6, c[1]]], '#f4c542');
+    });
+  }
+
+  function drawGoal3D(gx, dir) {
+    const hz = GW / 2, bx = gx + dir * NET_D;
+    // 网（先画，柱子压在上面）
+    const netC = 'rgba(235,245,250,.30)';
+    for (let i = 0; i <= 12; i++) {
+      const z = -hz + (i / 12) * GW;
+      line3(gx, 0, z, bx, 0, z, 0.03, netC, 0.5);            // 地面连线
+      line3(bx, 0, z, bx, NET_H, z, 0.03, netC, 0.5);         // 后网竖线
+    }
+    for (let i = 0; i <= 5; i++) {
+      const y = (i / 5) * NET_H;
+      line3(bx, y, -hz, bx, y, hz, 0.03, netC, 0.45);         // 后网横线
+      line3(gx, y, -hz, bx, y, -hz, 0.03, netC, 0.4);         // 侧网
+      line3(gx, y, hz, bx, y, hz, 0.03, netC, 0.4);
+    }
+    // 顶网
+    for (let i = 0; i <= 12; i++) {
+      const z = -hz + (i / 12) * GW;
+      line3(gx, GOAL_H, z, bx, NET_H, z, 0.03, netC, 0.35);
+    }
+    // 门框
+    line3(gx, 0, -hz, gx, GOAL_H, -hz, 0.20, '#ffffff');
+    line3(gx, 0, hz, gx, GOAL_H, hz, 0.20, '#ffffff');
+    line3(gx, GOAL_H, -hz, gx, GOAL_H, hz, 0.20, '#ffffff');
+  }
+
+  function drawPlayer3D(p, base) {
+    const k = base.k;
+    const bx = base.x, by = base.y;
+    const kit = p.pos === 'GK' ? (p.team === 0 ? '#2fbf71' : '#f0a93b') : (p.team === 0 ? HOME_C : AWAY_C);
+    const shorts = p.pos === 'GK' ? '#13251c' : (p.team === 0 ? '#12305e' : '#5e1212');
+    const sock = p.pos === 'GK' ? '#13251c' : (p.team === 0 ? '#12305e' : '#7a1b1b');
+    const skin = '#e2b58c';
+    const run = p.runT;
+    const swing = Math.sin(run * 9 + p.ph) * Math.min(1, run * 3);
+
+    // 影子
+    ctx.beginPath();
+    ctx.ellipse(bx, by, Math.max(1.2, 0.55 * k), Math.max(0.6, 0.20 * k), 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,.34)'; ctx.fill();
+
+    const hipY = by - 0.90 * k;
+    const shoY = by - 1.46 * k;
+    const headY = by - 1.66 * k;
+    const headR = Math.max(1.1, 0.135 * k);
+    const lw = Math.max(1.1, 0.15 * k);
+
+    // 腿
+    ctx.strokeStyle = sock; ctx.lineWidth = lw; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx - 0.10 * k, hipY);
+    ctx.lineTo(bx - 0.10 * k + swing * 0.22 * k, by);
+    ctx.moveTo(bx + 0.10 * k, hipY);
+    ctx.lineTo(bx + 0.10 * k - swing * 0.22 * k, by);
+    ctx.stroke();
+
+    // 短裤
+    ctx.fillStyle = shorts;
+    ctx.fillRect(bx - 0.20 * k, hipY - 0.10 * k, 0.40 * k, 0.22 * k);
+
+    // 躯干
+    ctx.fillStyle = kit;
+    ctx.beginPath();
+    ctx.moveTo(bx - 0.235 * k, hipY + 0.02 * k);
+    ctx.lineTo(bx - 0.225 * k, shoY);
+    ctx.lineTo(bx + 0.225 * k, shoY);
+    ctx.lineTo(bx + 0.235 * k, hipY + 0.02 * k);
+    ctx.closePath();
+    ctx.fill();
+
+    // 手臂
+    ctx.strokeStyle = skin; ctx.lineWidth = Math.max(0.9, 0.11 * k);
+    ctx.beginPath();
+    ctx.moveTo(bx - 0.21 * k, shoY + 0.06 * k);
+    ctx.lineTo(bx - 0.30 * k - swing * 0.06 * k, hipY - 0.06 * k);
+    ctx.moveTo(bx + 0.21 * k, shoY + 0.06 * k);
+    ctx.lineTo(bx + 0.30 * k + swing * 0.06 * k, hipY - 0.06 * k);
+    ctx.stroke();
+
+    // 头
+    ctx.beginPath(); ctx.arc(bx, headY, headR, 0, Math.PI * 2);
+    ctx.fillStyle = skin; ctx.fill();
+    ctx.beginPath(); ctx.arc(bx, headY - headR * 0.42, headR * 0.92, Math.PI, Math.PI * 2);
+    ctx.fillStyle = 'rgba(35,28,24,.85)'; ctx.fill();
+
+    // 号码
+    if (k > 7.2 && p.num !== '') {
+      ctx.fillStyle = 'rgba(255,255,255,.92)';
+      ctx.font = 'bold ' + Math.max(5, 0.28 * k).toFixed(1) + 'px ' + FONT;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(p.num), bx, (hipY + shoY) / 2 + 0.02 * k);
+    }
+  }
+
+  function drawBall3D() {
+    const b = A.ball;
+    const gx = XW(b.x), gz = ZW(b.y);
+    const s = pp(gx, 0, gz);
+    const p = pp(gx, (b.h || 0) + 0.12, gz);
+    if (!p) return;
+    const r = Math.max(2.8, 0.40 * p.k);
+
+    // 影子
+    if (s) {
+      const sc = Math.max(0.35, 1 - (b.h || 0) * 0.10);
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y, r * 0.95 * sc, r * 0.42 * sc, 0, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,' + (0.34 * sc).toFixed(2) + ')';
+      ctx.fill();
+    }
+    // 尾迹
+    for (let i = 0; i < b.trail.length; i++) {
+      const t = b.trail[i];
+      const q = pp(XW(t.x), t.h + 0.12, ZW(t.y));
+      if (!q) continue;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, r * (0.35 + 0.3 * (i / b.trail.length)), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.05 + 0.10 * (i / b.trail.length)).toFixed(2) + ')';
+      ctx.fill();
+    }
+    // 球
+    const g = ctx.createRadialGradient(p.x - r * 0.32, p.y - r * 0.38, r * 0.15, p.x, p.y, r * 1.15);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(1, '#a9b6bd');
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.lineWidth = Math.max(0.6, r * 0.16);
+    ctx.strokeStyle = 'rgba(12,24,18,.5)'; ctx.stroke();
+  }
+
+  function render3D() {
+    const a = A;
+    // 相机跟随
+    const tX = 52.5 + (XW(a.ball.x) - 52.5) * 0.62;
+    const tZ = CAMTZ + ZW(a.ball.y) * 0.40;
+    const kk = a.camK;
+    a.camX += (tX - a.camX) * kk;
+    a.camZ += (tZ - a.camZ) * kk;
+    const wantZoom = a.goalT > 0 ? 0.88 : 1;
+    a.zoom += (wantZoom - a.zoom) * Math.min(1, kk * 3);
+
+    setCam([a.camX, CAMH * a.zoom, a.camZ + CAMD * a.zoom], [a.camX, 0, a.camZ]);
+
+    drawSky3D();
+    drawPitch3D();
+
+    // 深度排序绘制
+    const list = [];
+    const g0 = pp(0, 1, 0), g1 = pp(PL, 1, 0);
+    if (g0) list.push({ d: g0.d, t: 0, x: 0, dir: -1 });
+    if (g1) list.push({ d: g1.d, t: 0, x: PL, dir: 1 });
+    a.players.forEach(p => {
+      const base = pp(XW(p.x), 0, ZW(p.y));
+      if (base) list.push({ d: base.d, t: 1, p: p, base: base });
+    });
+    const bp = pp(XW(a.ball.x), (a.ball.h || 0) + 0.12, ZW(a.ball.y));
+    if (bp) list.push({ d: bp.d, t: 2 });
+
+    list.sort((u, v) => v.d - u.d);
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (it.t === 0) drawGoal3D(it.x, it.dir);
+      else if (it.t === 1) drawPlayer3D(it.p, it.base);
+      else drawBall3D();
+    }
+    drawFog3D();
+  }
+
+  /* ---------- 进球横幅（两视角通用） ---------- */
+  function drawGoalBanner() {
     const k = 1 - A.goalT / 1.7;
-    if(k < 0.22){
+    if (k < 0.22) {
       ctx.fillStyle = 'rgba(255,255,255,' + (0.5 * (1 - k / 0.22)).toFixed(3) + ')';
       ctx.fillRect(0, 0, CW, CH);
     }
     const appear = Math.max(0, Math.min(1, (k - 0.15) * 3));
-    if(appear <= 0) return;
+    if (appear <= 0) return;
     ctx.save();
     ctx.globalAlpha = appear;
-    ctx.fillStyle = 'rgba(6,16,10,.8)';
-    ctx.fillRect(0, CH / 2 - 56, CW, 112);
+    ctx.fillStyle = 'rgba(6,16,10,.82)';
+    ctx.fillRect(0, CH * 0.60, CW, 116);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = GOLD; ctx.font = 'bold 48px ' + FONT;
-    ctx.fillText('GOAL!', CW / 2, CH / 2 - 14);
+    ctx.fillText('GOAL!', CW / 2, CH * 0.60 + 44);
     ctx.fillStyle = INK; ctx.font = 'bold 16px ' + FONT;
     const nm = A.goalSide === 0 ? A.home.name : A.away.name;
-    ctx.fillText(A.scorer + '  ·  ' + nm + '   ' + A.score[0] + ' - ' + A.score[1], CW / 2, CH / 2 + 28);
+    ctx.fillText(A.scorer + '  ·  ' + nm + '   ' + A.score[0] + ' - ' + A.score[1], CW / 2, CH * 0.60 + 88);
     ctx.restore();
   }
 
-  function render(){
+  function render() {
     ctx.clearRect(0, 0, CW, CH);
-    drawField();
-    A.players.slice().sort((p, q) => p.y - q.y).forEach(drawPlayer);
-    drawBall();
-    if(A.goalT > 0) drawGoalBanner();
+    if (mode3d) render3D(); else render2D();
+    if (A.goalT > 0) drawGoalBanner();
   }
 
   /* ---------- 状态推进 ---------- */
-  function movePlayers(dt){
+  function movePlayers(dt) {
     const a = A;
     const tt = performance.now() / 1000;
     const chase = { 0: [], 1: [] };
@@ -641,16 +1043,16 @@ const PITCH = (() => {
     a.players.forEach(p => {
       const dir = p.team === 0 ? 1 : -1;
       let tx, ty;
-      if(p.pos === 'GK'){
+      if (p.pos === 'GK') {
         tx = p.hx - dir * 0.012;
         ty = 0.5 + (a.ball.y - 0.5) * 0.32;
       } else {
         const attacking = p.team === a.possession;
         let shift = attacking ? 0.09 : -0.03;
-        if(a.goalT > 0) shift = p.team === a.goalSide ? -0.05 : 0.02;
+        if (a.goalT > 0) shift = p.team === a.goalSide ? -0.05 : 0.02;
         tx = p.hx + dir * shift + Math.sin(tt * 0.8 * p.spd + p.ph) * 0.022;
         ty = p.hy + Math.cos(tt * 1.05 * p.spd + p.ph * 1.6) * 0.028;
-        if(chase[p.team].indexOf(p) >= 0 && a.goalT <= 0){
+        if (chase[p.team].indexOf(p) >= 0 && a.goalT <= 0) {
           tx = a.ball.x - dir * 0.012;
           ty = a.ball.y;
         }
@@ -658,38 +1060,58 @@ const PITCH = (() => {
       tx = Math.max(0.03, Math.min(0.97, tx));
       ty = Math.max(0.06, Math.min(0.94, ty));
       const k = Math.min(1, dt * 2.6 * p.spd);
+      p.px = p.x; p.py = p.y;
       p.x += (tx - p.x) * k;
       p.y += (ty - p.y) * k;
+      const mv = Math.hypot(p.x - p.px, p.y - p.py) / Math.max(dt, 0.001);
+      p.runT += mv * dt * 5.5;
+      if (p.runT > 1) p.runT = 1;
+      if (mv < 0.02) p.runT *= 0.92;
     });
   }
 
-  function stepBall(dt){
-    const a = A;
-    const k = Math.min(1, dt * a.ball.spd);
-    a.ball.x += (a.ball.tx - a.ball.x) * k;
-    a.ball.y += (a.ball.ty - a.ball.y) * k;
-  }
-
-  function passBall(){
-    const a = A;
-    if(Math.random() < 0.24) a.possession = 1 - a.possession;
-    const team = a.possession, dir = team === 0 ? 1 : -1;
-    const mates = a.players.filter(p => p.team === team && p.pos !== 'GK');
-    if(!mates.length) return;
-    const sorted = mates.slice().sort((p, q) => (p.x - q.x) * dir * -1);
-    const pool = sorted.slice(0, Math.max(1, Math.min(6, sorted.length)));
-    const t = pool[Math.floor(Math.random() * pool.length)];
-    if(Math.random() < 0.22){
-      a.ball.tx = Math.max(0.05, Math.min(0.95, t.x + dir * 0.13));
-      a.ball.ty = Math.max(0.14, Math.min(0.86, t.y + (Math.random() - 0.5) * 0.32));
-      a.ball.spd = 4.2;
-    } else {
-      a.ball.tx = t.x; a.ball.ty = t.y;
-      a.ball.spd = 6.5 + Math.random() * 2.5;
+  function stepBall(dt) {
+    const a = A, b = a.ball;
+    const k = Math.min(1, dt * b.spd);
+    b.x += (b.tx - b.x) * k;
+    b.y += (b.ty - b.y) * k;
+    // 高度
+    if (b.h > 0 || b.vh !== 0) {
+      b.h += b.vh * dt;
+      b.vh -= 20 * dt;
+      if (b.h <= 0) { b.h = 0; b.vh = 0; }
+    }
+    // 尾迹
+    b.trailT -= dt;
+    if (b.trailT <= 0) {
+      b.trail.push({ x: b.x, y: b.y, h: b.h });
+      if (b.trail.length > 10) b.trail.shift();
+      b.trailT = 0.03;
     }
   }
 
-  function appendEvent(e){
+  function passBall() {
+    const a = A;
+    if (Math.random() < 0.24) a.possession = 1 - a.possession;
+    const team = a.possession, dir = team === 0 ? 1 : -1;
+    const mates = a.players.filter(p => p.team === team && p.pos !== 'GK');
+    if (!mates.length) return;
+    const sorted = mates.slice().sort((p, q) => (p.x - q.x) * dir * -1);
+    const pool = sorted.slice(0, Math.max(1, Math.min(6, sorted.length)));
+    const t = pool[Math.floor(Math.random() * pool.length)];
+    if (Math.random() < 0.22) {
+      a.ball.tx = Math.max(0.05, Math.min(0.95, t.x + dir * 0.13));
+      a.ball.ty = Math.max(0.14, Math.min(0.86, t.y + (Math.random() - 0.5) * 0.32));
+      a.ball.spd = 4.2;
+      a.ball.vh = 5.5 + Math.random() * 3.5;
+    } else {
+      a.ball.tx = t.x; a.ball.ty = t.y;
+      a.ball.spd = 6.5 + Math.random() * 2.5;
+      a.ball.vh = 0;
+    }
+  }
+
+  function appendEvent(e) {
     const cls = e.side === 'home' ? 'color:#fff' : 'color:var(--dim)';
     const box = $('#matchEvents');
     box.insertAdjacentHTML('beforeend',
@@ -697,7 +1119,7 @@ const PITCH = (() => {
     box.scrollTop = box.scrollHeight;
   }
 
-  function kickoffGoal(e){
+  function kickoffGoal(e) {
     const a = A;
     a.goalSide = e.side === 'home' ? 0 : 1;
     a.score[a.goalSide]++;
@@ -705,14 +1127,15 @@ const PITCH = (() => {
     a.ball.tx = a.goalSide === 0 ? 0.995 : 0.005;
     a.ball.ty = 0.5;
     a.ball.spd = 3.4;
+    a.ball.vh = 2.5;
     a.goalT = 1.7;
     $('#hudScore').textContent = a.score[0] + ' : ' + a.score[1];
     appendEvent(e);
   }
 
-  function finish(){
+  function finish() {
     const a = A;
-    if(a.done) return;
+    if (a.done) return;
     a.done = true;
     a.clock = 90;
     $('#hudClock').textContent = "90'";
@@ -726,46 +1149,48 @@ const PITCH = (() => {
     $('#closeMatch').textContent = '继续';
   }
 
-  function update(dt){
+  function update(dt) {
     const a = A;
+    a.camK = 1 - Math.exp(-dt * 2.6);
 
-    if(a.goalT > 0){
+    if (a.goalT > 0) {
       a.goalT -= dt;
       movePlayers(dt);
       stepBall(dt);
-      if(a.goalT <= 0){
+      if (a.goalT <= 0) {
         a.goalT = 0;
         a.ball.x = 0.5; a.ball.y = 0.5;
         a.ball.tx = 0.5; a.ball.ty = 0.5; a.ball.spd = 6.5;
+        a.ball.h = 0; a.ball.vh = 0; a.ball.trail.length = 0;
         a.possession = 1 - a.goalSide;
         a.passT = 0.7;
       }
       return;
     }
-    if(a.done) return;
+    if (a.done) return;
 
     a.clock += dt * a.speed;
-    if(a.clock > 90) a.clock = 90;
+    if (a.clock > 90) a.clock = 90;
 
-    while(a.evIdx < a.events.length && a.events[a.evIdx].min <= a.clock){
+    while (a.evIdx < a.events.length && a.events[a.evIdx].min <= a.clock) {
       kickoffGoal(a.events[a.evIdx]);
       a.evIdx++;
       break;
     }
 
-    if(a.goalT <= 0){
+    if (a.goalT <= 0) {
       a.passT -= dt;
-      if(a.passT <= 0){ passBall(); a.passT = 0.45 + Math.random() * 0.8; }
+      if (a.passT <= 0) { passBall(); a.passT = 0.45 + Math.random() * 0.8; }
       stepBall(dt);
       movePlayers(dt);
       const m = Math.floor(a.clock);
-      if(m !== a.lastMin){ a.lastMin = m; $('#hudClock').textContent = m + "'"; }
-      if(a.clock >= 90) finish();
+      if (m !== a.lastMin) { a.lastMin = m; $('#hudClock').textContent = m + "'"; }
+      if (a.clock >= 90) finish();
     }
   }
 
-  function frame(ts){
-    if(!A) return;
+  function frame(ts) {
+    if (!A) return;
     const dt = A.last ? Math.min(0.06, (ts - A.last) / 1000) : 0.016;
     A.last = ts;
     update(dt);
@@ -774,12 +1199,14 @@ const PITCH = (() => {
   }
 
   /* ---------- 对外接口 ---------- */
-  function start(home, away, res){
+  function start(home, away, res) {
     stop();
     cv = $('#pitchCanvas');
-    if(!cv) return;
-    cv.width = CW; cv.height = CH;
+    if (!cv) return;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = CW * dpr; cv.height = CH * dpr;
     ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const hxi = (res.hxi && res.hxi.length) ? res.hxi : pickStartingXI(home.players || []);
     const axi = (res.axi && res.axi.length) ? res.axi : pickStartingXI(away.players || []);
@@ -791,7 +1218,11 @@ const PITCH = (() => {
       evIdx: 0, clock: 0, speed: 3,
       score: [0, 0], possession: 0,
       passT: 0.5, goalT: 0, goalSide: -1, scorer: '',
-      ball: { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, spd: 6.5 },
+      ball: {
+        x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, spd: 6.5,
+        h: 0, vh: 0, trail: [], trailT: 0
+      },
+      camX: 52.5, camZ: CAMTZ, zoom: 1, camK: 0.05,
       done: false, last: 0, lastMin: -1
     };
 
@@ -803,20 +1234,24 @@ const PITCH = (() => {
     $('#speedBtn').textContent = '速度 1x';
     $('#skipBtn').disabled = false;
     $('#closeMatch').textContent = '继续';
+    const vb = $('#viewBtn');
+    if (vb) vb.textContent = mode3d ? '🎥 3D 转播' : '🗺 俯视';
+
+    if (typeof window !== 'undefined' && window.__PITCH_DEBUG) window.__PITCH_STATE = () => A;
 
     render();
     raf = requestAnimationFrame(frame);
   }
 
-  function stop(){
-    if(raf){ cancelAnimationFrame(raf); raf = null; }
+  function stop() {
+    if (raf) { cancelAnimationFrame(raf); raf = null; }
     A = null;
   }
 
-  function skip(){
+  function skip() {
     const a = A;
-    if(!a || a.done) return;
-    for(let i = a.evIdx; i < a.events.length; i++){
+    if (!a || a.done) return;
+    for (let i = a.evIdx; i < a.events.length; i++) {
       const e = a.events[i];
       a.score[e.side === 'home' ? 0 : 1]++;
       appendEvent(e);
@@ -829,17 +1264,24 @@ const PITCH = (() => {
     finish();
   }
 
-  function cycleSpeed(){
-    if(!A) return;
+  function cycleSpeed() {
+    if (!A) return;
     const seq = [3, 6, 12];
     const i = seq.indexOf(A.speed);
     A.speed = seq[(i + 1) % seq.length];
     $('#speedBtn').textContent = '速度 ' + (A.speed / 3) + 'x';
   }
 
-  return { start, stop, skip, cycleSpeed };
-})();
+  function toggleView() {
+    mode3d = !mode3d;
+    const vb = $('#viewBtn');
+    if (vb) vb.textContent = mode3d ? '🎥 3D 转播' : '🗺 俯视';
+    if (A) render();
+    return mode3d;
+  }
 
+  return { start, stop, skip, cycleSpeed, toggleView };
+})();
 /* ============ 视图切换 ============ */
 function showView(name, navName){
   document.querySelectorAll('.view').forEach(v => v.style.display = 'none');
@@ -1079,6 +1521,7 @@ function openMatch(home, away, res, onClose){
   PITCH.start(home, away, res);
   $('#skipBtn').onclick = () => PITCH.skip();
   $('#speedBtn').onclick = () => PITCH.cycleSpeed();
+  $('#viewBtn').onclick = () => PITCH.toggleView();
   $('#closeMatch').onclick = () => {
     PITCH.stop();
     $('#matchModal').classList.remove('show');
