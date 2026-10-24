@@ -52,12 +52,17 @@
   .pitch-hud .sc { font-size: 22px; font-weight: bold; color: var(--gold); letter-spacing: 1px; text-align:center; line-height:1.15; }
   .pitch-hud .clock { font-size: 11px; color: var(--dim); font-weight: normal; letter-spacing: 0; }
   .pitch-wrap { background: #0b1a11; padding: 6px; }
-  #pitchCanvas { display:block; width:100%; height:auto; border-radius: 6px; background: var(--pitch); }
-  .pitch-ctrl { display:flex; gap:8px; padding: 8px 14px 0; }
-  .pitch-ctrl button { flex:1; padding:8px; background: var(--card2); border:1px solid var(--line2); color: var(--ink); border-radius:6px; font-size:12px; cursor:pointer; }
+  #pitchCanvas { display:block; width:100%; height:auto; border-radius: 6px; background: var(--pitch); max-height: 52vh; object-fit: contain; }
+  .pitch-ctrl { display:flex; gap:8px; padding: 9px 12px; background: var(--card); border-bottom: 1px solid var(--line2); position: sticky; top: 0; z-index: 5; }
+  .pitch-ctrl button { flex:1; min-height: 42px; padding:8px 4px; background: var(--card2); border:1px solid var(--line2); color: var(--ink); border-radius:6px; font-size:12px; cursor:pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   .pitch-ctrl button:active { background: var(--pitch-d); }
+  .pitch-ctrl button:disabled { opacity: .45; cursor: not-allowed; }
+  #pitchNotice { display:none; padding: 7px 12px; background: rgba(226,85,85,.16); color: #ffb3b3; border-bottom: 1px solid rgba(226,85,85,.35); font-size: 11px; line-height: 1.4; }
+  .modal .btn.stick { position: sticky; bottom: 0; margin: 0; border-radius: 0 0 12px 12px; z-index: 5; }
+  .modal { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   #matchEvents { max-height: 130px; }
   .credit { text-align:center; color: var(--dim); font-size: 11px; padding: 14px 0; }
+  #errBar { display:none; position: fixed; left:0; right:0; bottom:0; z-index: 9999; background:#7a1f1f; color:#fff; font-size: 11px; line-height: 1.5; padding: 8px 12px; max-height: 26vh; overflow:auto; }
   .credit a { color: var(--dim); }
   .empty { text-align:center; color: var(--dim); padding: 20px; font-size: 13px; }
   .toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--card); border: 1px solid var(--gold); color: var(--gold); padding: 8px 18px; border-radius: 20px; font-size: 13px; opacity: 0; transition: opacity .3s; z-index: 100; pointer-events: none; }
@@ -164,22 +169,22 @@
   <div class="credit">制作 · 鸣谢 <a href="https://github.com/CKC911" target="_blank" rel="noopener">CKC911</a> × WorkBuddy</div>
 </div>
 
-<div class="modal-bg" id="matchModal">
-  <div class="modal wide">
+<div class="modal-bg" id="matchModal">  <div class="modal wide">
     <h3 id="matchTitle">比赛</h3>
     <div class="pitch-hud">
       <span id="hudHome">主队</span>
       <span class="sc"><span id="hudScore">0 : 0</span><br><span class="clock" id="hudClock">0'</span></span>
       <span id="hudAway" style="text-align:right">客队</span>
     </div>
-    <div class="pitch-wrap"><canvas id="pitchCanvas" width="720" height="450"></canvas></div>
     <div class="pitch-ctrl">
       <button id="viewBtn">🎥 3D 转播</button>
       <button id="speedBtn">速度 1x</button>
       <button id="skipBtn">⏩ 跳到结束</button>
     </div>
+    <div id="pitchNotice"></div>
+    <div class="pitch-wrap"><canvas id="pitchCanvas" width="720" height="450"></canvas></div>
     <div class="events" id="matchEvents"></div>
-    <button class="btn" id="closeMatch">继续</button>
+    <button class="btn stick" id="closeMatch">继续</button>
   </div>
 </div>
 
@@ -1022,10 +1027,27 @@ const PITCH = (() => {
     ctx.restore();
   }
 
+  let renderFails = 0;
   function render() {
-    ctx.clearRect(0, 0, CW, CH);
-    if (mode3d) render3D(); else render2D();
-    if (A.goalT > 0) drawGoalBanner();
+    // 渲染层任何异常都不能影响操作：3D 挂了自动降级为俯视，彻底挂了就停下画面
+    if (renderFails > 30) return;
+    try {
+      ctx.clearRect(0, 0, CW, CH);
+      if (mode3d) render3D(); else render2D();
+      if (A.goalT > 0) drawGoalBanner();
+      renderFails = 0;
+    } catch (err) {
+      renderFails++;
+      if (mode3d) {
+        mode3d = false;
+        const vb = $('#viewBtn');
+        if (vb) { vb.textContent = '🗺 俯视'; vb.title = '3D 渲染不可用，已自动切换'; }
+        notify('3D 画面渲染失败，已切换为俯视视角');
+        try { ctx.clearRect(0, 0, CW, CH); render2D(); renderFails = 0; } catch (e2) { /* 交给下一帧 */ }
+      } else if (renderFails === 3) {
+        notify('画面渲染出错：' + (err && err.message ? err.message : err));
+      }
+    }
   }
 
   /* ---------- 状态推进 ---------- */
@@ -1193,7 +1215,7 @@ const PITCH = (() => {
     if (!A) return;
     const dt = A.last ? Math.min(0.06, (ts - A.last) / 1000) : 0.016;
     A.last = ts;
-    update(dt);
+    try { update(dt); } catch (e) { /* 模拟层异常不中断播放 */ }
     render();
     raf = A && !A.done ? requestAnimationFrame(frame) : null;
   }
@@ -1515,18 +1537,58 @@ function viewPresetSquad(pid){
 $('#closeSquad').onclick = () => $('#squadModal').classList.remove('show');
 
 /* ============ 通用比赛弹窗 ============ */
+/* 比赛画面内的小提示条（渲染降级/出错时告知，不打断操作） */
+function notify(msg){
+  const el = document.getElementById('pitchNotice');
+  if(!el) return;
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(notify._t);
+  notify._t = setTimeout(() => { el.style.display = 'none'; }, 6000);
+}
+
 function openMatch(home, away, res, onClose){
   $('#matchTitle').textContent = `${home.name} vs ${away.name}`;
-  $('#matchModal').classList.add('show');
-  PITCH.start(home, away, res);
-  $('#skipBtn').onclick = () => PITCH.skip();
-  $('#speedBtn').onclick = () => PITCH.cycleSpeed();
-  $('#viewBtn').onclick = () => PITCH.toggleView();
-  $('#closeMatch').onclick = () => {
-    PITCH.stop();
+
+  /* 关键：先把所有按钮绑好，再启动动画。
+     启动/渲染一旦出错，按钮依然可用，不会出现「点了没反应」。 */
+  let closed = false;
+  const close = () => {
+    if(closed) return;
+    closed = true;
+    try { PITCH.stop(); } catch(e){}
     $('#matchModal').classList.remove('show');
     if(onClose) onClose();
   };
+  $('#skipBtn').onclick = () => { try { PITCH.skip(); } catch(e){ notify('跳转失败：' + e.message); } };
+  $('#speedBtn').onclick = () => { try { PITCH.cycleSpeed(); } catch(e){ notify('调速失败：' + e.message); } };
+  $('#viewBtn').onclick = () => { try { PITCH.toggleView(); } catch(e){ notify('视角切换失败：' + e.message); } };
+  $('#closeMatch').onclick = close;
+  $('#pitchNotice').style.display = 'none';
+
+  $('#matchModal').classList.add('show');
+  const box = $('#matchModal .modal');
+  if(box) box.scrollTop = 0;
+
+  try {
+    PITCH.start(home, away, res);
+  } catch (err) {
+    // 动画引擎起不来：至少让用户能看到比分结果，并且按钮仍可用
+    notify('比赛画面启动失败（' + (err && err.message ? err.message : err) + '），可直接按「继续」看结果');
+    ['#viewBtn', '#speedBtn', '#skipBtn'].forEach(s => { const b = $(s); if (b) b.disabled = true; });
+    $('#hudHome').textContent = home.name;
+    $('#hudAway').textContent = away.name;
+    $('#hudScore').textContent = `${res.hs != null ? res.hs : 0} : ${res.as != null ? res.as : 0}`;
+    $('#hudClock').textContent = "90'";
+    $('#matchEvents').innerHTML = '';
+    const list = (res.events || []).slice().sort((p, q) => p.min - q.min);
+    list.forEach(e => {
+      const d = document.createElement('div');
+      const cls = e.side === 'home' ? 'color:#fff' : 'color:var(--dim)';
+      d.innerHTML = `<span class="min">${e.min}'</span><span style="${cls}">⚽ ${e.text || ''}</span>`;
+      $('#matchEvents').appendChild(d);
+    });
+  }
 }
 
 /* ============ 渲染：对战 ============ */
@@ -2800,6 +2862,16 @@ normalizeCareer();
 renderTeams();
 renderCareer();
 showView(S.career ? 'career' : 'teams');
+
+/* ============ 兜底：任何未捕获错误都显示出来，方便排查 ============ */
+window.addEventListener('error', function (e) {
+  const bar = document.getElementById('errBar');
+  if (!bar) return;
+  bar.style.display = 'block';
+  bar.textContent = '⚠ 运行出错：' + (e.message || e.error || '未知错误') +
+    (e.lineno ? '（第 ' + e.lineno + ' 行）' : '') + '　截图发给开发者即可定位';
+});
 </script>
+<div id="errBar"></div>
 </body>
 </html>
