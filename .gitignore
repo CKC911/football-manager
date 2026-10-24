@@ -1,6 +1,9 @@
 # 开发用临时文件
 _preview3d.html
 _p_*.html
+_dbg.html
 _pitch_new.js
 index.html.bak*
 tools/*.png
+tools/ud*/
+tools/dom.txt
