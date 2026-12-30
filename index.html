@@ -124,14 +124,16 @@
 
   /* ---------- career ---------- */
   .status{
-    display:grid; grid-template-columns:repeat(4,1fr); gap:0; margin-top:16px;
+    display:grid; grid-template-columns:repeat(5,1fr); gap:0; margin-top:16px;
     border:2px solid var(--ink); background:var(--ink); color:#f0e6cb; border-radius:4px; overflow:hidden;
   }
   .status .cell{ padding:9px 6px 8px; text-align:center; border-right:1px solid #4a4331; min-width:0; }
   .status .cell:last-child{ border-right:none; }
   .status .k{ font-size:11px; letter-spacing:.25em; color:#c9b98d; }
   .status .v{ font-family:"Noto Serif SC",serif; font-weight:900; font-size:21px; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .status .v.small{ font-size:15px; padding-top:4px; }
+  .status .v.small{ font-size:14px; padding-top:4px; }
+  .status .v.value{ font-size:15px; padding-top:4px; color:#ffd98a; }
+  @media (max-width:560px){ .status .v{font-size:17px} .status .v.small,.status .v.value{font-size:12px} .status .k{letter-spacing:.08em} }
   .year-head{ display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
   .year-head .age{ font-family:"Noto Serif SC",serif; font-size:34px; font-weight:900; color:var(--green); line-height:1; }
   .year-head .yr{ color:var(--ink2); font-size:13px; letter-spacing:.1em; }
@@ -532,6 +534,61 @@ function pick(arr){ return arr[Math.floor(rand()*arr.length)]; }
 function shuffle(arr){ var a=arr.slice(); for(var i=a.length-1;i>0;i--){ var j=Math.floor(rand()*(i+1)); var t=a[i];a[i]=a[j];a[j]=t; } return a; }
 function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
 function fmtMoney(wan){ if(wan>=10000) return (wan/10000).toFixed(1)+"亿"; return Math.round(wan)+"万"; }
+/* ================= 德转身价系统 (Transfermarkt 量级) =================
+   锚点参考真实德转: 顶级天才19岁可达2.5亿欧, 巅峰巨星1.5-2.2亿,
+   五大联赛主力3000-6000万, 中超强队核心500-1500万, 低级别联赛<200万.
+   身价 = 能力锚点(对数插值) x 年龄曲线 x 位置系数 x 联赛系数 x 名气/潜力/伤病修正, 单位: 百万欧元 */
+var VALUE_ANCHORS=[[45,.03],[55,.15],[60,.35],[65,.9],[70,2.5],[73,4.5],[76,8],[79,14],[81,20],[83,30],[85,42],[87,58],[89,80],[91,105],[93,120],[95,150],[97,185],[99,220]];
+var AGE_VALUE=[[12,.02],[14,.06],[15,.14],[16,.32],[17,.55],[18,.8],[19,1.0],[20,1.1],[22,1.16],[24,1.14],[26,1.08],[27,1.0],[28,.88],[29,.75],[30,.62],[31,.5],[32,.4],[33,.31],[34,.24],[35,.18],[36,.14],[38,.08],[40,.04],[42,.02]];
+function interpLog(table,x){
+  if(x<=table[0][0]) return table[0][1];
+  for(var i=1;i<table.length;i++){
+    if(x<=table[i][0]){
+      var a=table[i-1],b=table[i],t=(x-a[0])/(b[0]-a[0]);
+      return Math.exp(Math.log(a[1])+(Math.log(b[1])-Math.log(a[1]))*t);
+    }
+  }
+  return table[table.length-1][1];
+}
+function interpLin(table,x){
+  if(x<=table[0][0]) return table[0][1];
+  for(var i=1;i<table.length;i++){
+    if(x<=table[i][0]){
+      var a=table[i-1],b=table[i],t=(x-a[0])/(b[0]-a[0]);
+      return a[1]+(b[1]-a[1])*t;
+    }
+  }
+  return table[table.length-1][1];
+}
+var POS_VALUE={fw:1.15,mf:1.05,fb:.9,cb:.85,gk:.55};
+var TIER_VALUE={youth:.35,low:.5,mid:.7,strong:.85,elite:1.0,giant:1.1,saudi:.6};
+function marketValueOf(s){
+  var v=interpLog(VALUE_ANCHORS,s.ability);
+  v*=interpLin(AGE_VALUE,s.age);
+  v*=(POS_VALUE[s.pos.id]||1);
+  v*=(TIER_VALUE[tierOf(s)]||1);
+  if(s.age<23) v*=1+clamp((s.potential-s.ability)*.028,0,.45); /* 年轻潜力溢价, 德转最看重 */
+  v*=.9+clamp(s.fame,0,100)/500; /* 名气修正 0.9-1.1 */
+  if(s.flags.lastSerious && s.age-s.flags.lastSerious<=1) v*=.75; /* 重伤后身价跳水 */
+  if(s.flags.captain) v*=1.05;
+  return Math.min(250,Math.round(v*20)/20); /* 德转式取整到5万欧, 上限2.5亿欧(历史纪录量级) */
+}
+function fmtValue(m){ /* m: 百万欧元 */
+  if(m===undefined||m===null) return "—";
+  if(m>=100) return "€"+(m/100).toFixed(2)+"亿";
+  if(m>=1) return "€"+Math.round(m*100)+"万";
+  return "€"+Math.max(1,Math.round(m*100))+"万";
+}
+function valueTierLabel(m){
+  if(m>=200) return "德转历史级";
+  if(m>=100) return "亿元先生";
+  if(m>=50) return "欧洲一线身价";
+  if(m>=20) return "五大联赛主力价";
+  if(m>=8) return "中超标王级";
+  if(m>=2) return "职业主力价";
+  if(m>=.5) return "新星估值";
+  return "青训估值";
+}
 function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 
 /* ================= sound (WebAudio 合成, 无音频文件) ================= */
@@ -1162,7 +1219,223 @@ var EVENTS = [
   EV("protege_debut",30,40,"徒弟首秀","你带的小将完成首秀，进球后第一个冲向你。看台上，你想起自己首秀那天，恍如昨日。",
     [{label:"把比赛用球送给他留念",hint:"名气大涨，传承",text:"他在采访里说：「没有师父，就没有我。」传承的火炬，交出去了。",eff:{fame:9,flag:{mentor:1}}},
      {label:"提醒他别飘，路还长",hint:"名气 +5",text:"你泼了盆冷水，他却听进去了。严师出高徒。",eff:{fame:5,flag:{mentor:1}}}],
-    function(){ return false; },{tag:"连锁",chain:true})
+    function(){ return false; },{tag:"连锁",chain:true}),
+  /* ===== 扩充二期：三选项事件（转会/身价/生活/关键战/老将） ===== */
+  EV("value_surge",17,30,"德转身价暴涨","最新一期德转身价更新，你的估值翻了倍，冲上热搜。经纪人电话被打爆，队友在更衣室起哄让你请客。飘，还是稳？",
+    [{label:"加练加练再加练，用表现配得上身价",hint:"潜力 +1，名气 +4",text:"你把热搜截图设成屏保，每天多练一小时。身价是虚的，脚下是实的。",eff:{pot:1,fame:4}},
+     {label:"接受专访，享受聚光灯",hint:"名气大涨，状态可能起伏",chance:.6,ok:{text:"专访里你谈吐成熟，赞助商排队找上门。",eff:{fame:10,wealth:500}},no:{text:"采访里一句狂话被放大，舆论反噬，状态也跟着飘。",eff:{fame:5,abil:-1}}},
+     {label:"请全队吃饭，低调做人",hint:"名气 +5，更衣室好感拉满",text:"一顿火锅，全队都说你「身价涨了，人没飘」。",eff:{fame:5,wealth:-100}}],
+    function(s){ return s.debutAge && (s.marketValue||0)>=8; },{tag:"转会"}),
+  EV("three_offers",19,31,"转会窗三方报价","转会窗开启，三家俱乐部同时报价：一家豪门给替补席，一家劲旅给核心位置，一家土豪给天价年薪。经纪人把三份合同摊在桌上。",
+    [{label:"去劲旅当核心，出场时间最重要",hint:"能力 +1，名气 +6",text:"你选了能踢上球的地方。核心的踢法，让你的身价稳步攀升。",eff:{abil:1,fame:6}},
+     {label:"去豪门搏一把，替补席也要争",hint:"名气暴涨或坐穿板凳",chance:.5,ok:{text:"你从替补席杀出重围，豪门球迷为你唱起了歌。",eff:{fame:16,pot:1,flag:{giantMove:1}}},no:{text:"豪门的板凳坐穿了，你的身价和状态一起缩水。",eff:{fame:6,abil:-2,flag:{giantMove:1},queue:"giant_loan"}}},
+     {label:"去土豪队落袋为安",hint:"财富大涨，名气下滑",text:"钱是真的多，只是欧洲的球探名单里，你的名字慢慢淡了。",eff:{wealth:6000,fame:-5}}],
+    function(s){ return s.debutAge && s.ability>=78 && !s.flags.saudi; },{tag:"转会"}),
+  EV("loan_move",17,24,"租借练级","一线队位置被老将占着，俱乐部提议把你租借到低级别球队练一年。去踢主力，还是留队等机会？",
+    [{label:"接受租借，去踢满一个赛季",hint:"能力 +2，名气小涨",text:"租借队把你当核心用，一年踢满三十场，回来时判若两人。",eff:{abil:2,fame:4}},
+     {label:"留队竞争，宁做凤尾",hint:"潜力 +1 或枯坐板凳",chance:.5,ok:{text:"老将受伤，你抓住机会上位，教练再也拿不下你。",eff:{pot:1,fame:6}},no:{text:"一整年只踢了几场垃圾时间，成长停滞。",eff:{abil:-1}}},
+     {label:"要求租借到海外球队",hint:"名气 +6，适应有风险",chance:.55,ok:{text:"海外一年，你学会了另一种足球，球商大涨。",eff:{pot:1,fame:6}},no:{text:"语言不通、饮食不适，你提前结束了租借。",eff:{fame:2,abil:-1}}}],
+    function(s){ return s.debutAge && s.ability<82; },{tag:"转会"}),
+  EV("release_clause",20,30,"违约金条款","续约谈判，俱乐部要把你的违约金设成天文数字，经纪人建议设低一点方便未来转会。条款怎么写？",
+    [{label:"设合理违约金，保留主动权",hint:"财富 +500，未来转会更自由",text:"条款谈妥，进可攻退可守。聪明的球员，合同里藏着后路。",eff:{wealth:500,fame:2}},
+     {label:"接受天价违约金，换顶薪",hint:"财富大涨，但可能被锁死",text:"顶薪到手，只是豪门再想买你，得先掂量那串零。",eff:{wealth:1800,fame:3}},
+     {label:"拒绝续约，合同年拼身价",hint:"名气 +6，状态赌一把",chance:.6,ok:{text:"合同年你踢疯了，身价和报价一起飙升。",eff:{fame:8,abil:1}},no:{text:"心态受影响，合同年反而踢得束手束脚。",eff:{fame:2,abil:-1}}}],
+    function(s){ return s.debutAge && s.ability>=76; },{tag:"转会"}),
+  EV("derby",17,36,"德比战前夜","同城德比，整座城市分成两半。对方球迷在酒店外整夜放烟花，教练说：明天，赢下这座城。",
+    [{label:"主动请缨打满全场",hint:"名气大涨或体力透支受伤",chance:.62,ok:{text:"德比战你攻防两端统治全场，球迷把你的名字编进了歌里。",eff:{fame:13}},no:{text:"拼到抽筋被换下，球队也输了球，夜里你盯着天花板到天亮。",eff:{fame:4,injMul:1.6}}},
+     {label:"稳扎稳打，先不犯错",hint:"名气 +6，稳妥",text:"你踢得滴水不漏。德比不输，就是胜利的一半。",eff:{fame:6}},
+     {label:"赛前放狠话，点燃气氛",hint:"名气暴涨或被打脸",chance:.5,ok:{text:"狠话放完你真做到了，全城都在转发你的采访。",eff:{fame:15}},no:{text:"狠话成了对方的动力，你被针对了一整场。",eff:{fame:-4,abil:-1}}}],
+    function(s){ return !!s.debutAge; },{tag:"关键战"}),
+  EV("relegation",18,35,"保级生死战","最后一轮，赢球保级，输球降级。更衣室里老队长红着眼眶：这支球队，不能毁在我们手里。",
+    [{label:"带伤上阵，拼了",hint:"名气大涨，受伤风险高",chance:.58,ok:{text:"你拼到最后一分钟，终场哨响全队抱在一起哭。保级成功！",eff:{fame:14,injMul:1.5}},no:{text:"旧伤复发提前下场，球队降级。你在通道里听见了球迷的哭声。",eff:{fame:5,injMul:2,abil:-1}}},
+     {label:"冷静指挥，稳住阵脚",hint:"名气 +8",text:"越是生死战越要冷静。你调度全队，守住了那一分。",eff:{fame:8,pot:1}},
+     {label:"提前联系下家，留后路",hint:"财富 +400，名气受损",text:"消息走漏，球迷骂你「还没降级就想跑」。有些钱，赚得烫手。",eff:{wealth:400,fame:-7}}],
+    function(s){ return s.debutAge && s.ability<84; },{tag:"关键战"}),
+  EV("ucl_night",20,34,"欧冠淘汰赛之夜","欧冠淘汰赛次回合，客场山呼海啸，总比分落后。教练把战术板推到你面前：今晚，你是变数。",
+    [{label:"压上进攻，赌上全部",hint:"成名之夜或惨败出局",chance:.5,ok:{text:"绝杀！你冲向角旗区滑跪，整个欧洲记住了你的名字。",eff:{fame:18,pot:1}},no:{text:"压上被打反击，惨败出局。欧冠的学费，贵得吓人。",eff:{fame:5,abil:-1}}},
+     {label:"按战术踢，等待机会",hint:"名气 +8，稳妥",text:"你严格执行战术，球队扳平总比分，点球大战惜败。虽败犹荣。",eff:{fame:8}},
+     {label:"主动要求主罚关键定位球",hint:"大心脏考验",chance:.55,ok:{text:"弧线绕过人墙直挂死角！解说喊破了音。",eff:{fame:16}},no:{text:"定位球高出横梁，你抱着头跪在草皮上。",eff:{fame:3}}}],
+    function(s){ return s.ability>=83; },{tag:"关键战"}),
+  EV("asia_cup",19,34,"亚洲杯征召","亚洲杯开打，中国队小组赛要碰韩国队、日本队。俱乐部担心你疲劳，球迷盼着你为国争光。",
+    [{label:"全力出战，目标四强",hint:"名气大涨，疲劳累积",chance:.55,ok:{text:"你带队杀进四强，全国球迷熬夜看球，热搜全是你。",eff:{fame:15,injMul:1.3}},no:{text:"小组赛出局，你带着疲惫回到俱乐部，状态低迷了几周。",eff:{fame:5,abil:-1,injMul:1.3}}},
+     {label:"轮换出场，兼顾俱乐部",hint:"名气 +7，稳妥",text:"你合理分配体力，两边都交代得过去。成熟球员的智慧。",eff:{fame:7}},
+     {label:"婉拒征召，专注联赛",hint:"保状态，舆论压力",text:"俱乐部保住了，球迷的骂声也来了。国家队的账，迟早要还。",eff:{fame:-6,abil:1}}],
+    function(s){ return s.ability>=79; },{tag:"国家队"}),
+  EV("wc_qualifier",19,34,"世预赛生死战","世预赛最后一轮，赢球进世界杯，输球回家。全国球迷的心都悬着，教练说：把球给最信任的人。",
+    [{label:"站出来，我来扛",hint:"英雄或罪人，一线之间",chance:.52,ok:{text:"绝杀进球！你冲向看台，国旗在你身后展开。世界杯，我们来了！",eff:{fame:20,pot:1}},no:{text:"你错失绝佳机会，球队出局。那个画面，你会记一辈子。",eff:{fame:4,abil:-1}}},
+     {label:"做好本职，相信队友",hint:"名气 +9",text:"你守好自己的区域，队友完成绝杀。团队足球，功劳簿上有你。",eff:{fame:9}},
+     {label:"赛前闭关，屏蔽所有舆论",hint:"心态 +名气，状态稳定",text:"你关掉手机一周，比赛日心如止水，发挥稳定。",eff:{fame:7,abil:1}}],
+    function(s){ return s.ability>=80; },{tag:"国家队"}),
+  EV("var_drama",17,36,"VAR争议判罚","关键战最后时刻，你的进球被VAR吹掉，慢镜头回放了八遍，越位与否只差一个脚尖。全场沸腾，裁判走向场边。",
+    [{label:"冲上去理论，吃牌也要讨说法",hint:"名气 +6，或停赛",chance:.5,ok:{text:"你的血性点燃全队，补时扳平！球迷说这才叫队长。",eff:{fame:10}},no:{text:"黄牌+停赛，球队还输了。冲动的代价。",eff:{fame:3,abil:-1}}},
+     {label:"拉住队友，冷静踢完",hint:"名气 +7，领袖风范",text:"你把队友一个个拉回来。解说说：这就是大将之风。",eff:{fame:7,pot:1}},
+     {label:"赛后发布会炮轰判罚",hint:"名气暴涨，或被追加处罚",chance:.55,ok:{text:"你的发言上了头条，足协表示将复核判罚标准。",eff:{fame:11}},no:{text:"足协开出罚单，俱乐部替你交了罚款。",eff:{fame:5,wealth:-200}}}],
+    function(s){ return !!s.debutAge; },{tag:"关键战"}),
+  EV("nutritionist",16,32,"请私人营养师","体能教练建议请私人营养师+厨师，一年费用不菲，但能延长职业生涯。钱花在身体上，值吗？",
+    [{label:"请，身体是本钱",hint:"财富 -300，下滑变慢",text:"食谱精确到克，体脂率降了两个点。投资身体，永不亏本。",eff:{wealth:-300,flag:{discipline:1},abil:1}},
+     {label:"自己研究食谱，省钱",hint:"潜力 +1",text:"你自学运动营养，队友都来蹭你的健康餐。",eff:{pot:1,fame:2}},
+     {label:"不请，该吃吃该喝喝",hint:"省钱，状态有隐患",chance:.5,ok:{text:"你体质天生好，怎么吃都不胖，队友羡慕哭了。",eff:{fame:2}},no:{text:"休赛期回来胖了五斤，教练的脸黑了。",eff:{abil:-1,injMul:1.3}}}],
+    function(s){ return !!s.debutAge; },{tag:"生活"}),
+  EV("psychologist",16,35,"心理咨询师","连续几场低迷，你开始失眠，刷手机看骂自己的评论。队医悄悄建议：要不要聊聊心理咨询师？",
+    [{label:"去，强者也需要帮助",hint:"心态稳固，能力 +1",text:"几次咨询后你学会了和压力相处。球场上，你的眼神不一样了。",eff:{abil:1,fame:3}},
+     {label:"靠自己扛，关掉社交媒体",hint:"名气 +3，状态回升",text:"你卸载了社交软件一个月，世界清净了，状态也回来了。",eff:{fame:3}},
+     {label:"硬撑，绝不示弱",hint:"状态赌一把",chance:.45,ok:{text:"一场比赛爆发，你把所有质疑踢碎了。",eff:{fame:8}},no:{text:"低迷持续了半个赛季，身价和信心一起下滑。",eff:{abil:-2,fame:-3}}}],
+    function(s){ return !!s.debutAge; },{tag:"生活"}),
+  EV("family_time",20,36,"家人来现场","父母第一次飞到你的主场看球，坐在看台上举着自制的横幅。你热身时一眼就看到了他们。",
+    [{label:"赛后把球衣送给父母",hint:"名气 +8，温情时刻",text:"镜头扫过看台，妈妈哭了。这一幕被做成了年度最佳画面。",eff:{fame:8}},
+     {label:"专注比赛，赛后陪家人吃饭",hint:"名气 +5，状态稳定",text:"你踢得格外专注。赛后一家人吃了顿火锅，爸爸喝多了，说你出息了。",eff:{fame:5,abil:1}},
+     {label:"给父母在当地买房安顿",hint:"财富大减，心安",text:"父母搬到你身边，异乡也有了家的味道。",eff:{wealth:-1500,fame:6}}],
+    function(s){ return s.debutAge && s.wealth>=500; },{tag:"生活"}),
+  EV("baby",24,38,"孩子出生","孩子出生了，你抱着小小的一团，手都在抖。教练批了三天假，队友起哄让你请满月酒。",
+    [{label:"请假陪产，足球先放一放",hint:"名气 +6，状态小幅波动",text:"三天没睡好，但你笑得像个傻子。复出第一场，你做了个摇篮庆祝动作。",eff:{fame:6}},
+     {label:"比赛日赶回球队",hint:"名气 +9，硬汉形象",text:"你连夜飞回赶上比赛，还进了球。解说说：这就是职业精神。",eff:{fame:9,injMul:1.2}},
+     {label:"给孩子建个小球场基金",hint:"财富 -500，名气 +7",text:"你以孩子名义捐建社区球场。父亲的责任感，让你更成熟了。",eff:{wealth:-500,fame:7,flag:{charity:1}}}],
+    function(s){ return !!s.debutAge; },{tag:"生活"}),
+  EV("esports_team",21,36,"投资电竞战队","朋友拉你投资电竞战队，说电竞是风口，你的流量能带火战队。投，还是不投？",
+    [{label:"小投一笔，玩玩而已",hint:"财富起伏，名气 +4",chance:.5,ok:{text:"战队打进季后赛，你的投资翻了倍，还成了电竞圈红人。",eff:{wealth:1200,fame:6}},no:{text:"战队成绩惨淡，投资打了水漂。隔行如隔山。",eff:{wealth:-800,fame:3}}},
+     {label:"只代言不投资",hint:"财富 +600，名气 +5",text:"你拿代言费站台，风险全是别人的。聪明钱的玩法。",eff:{wealth:600,fame:5}},
+     {label:"拒绝，专注足球",hint:"能力 +1",text:"你婉拒了。风口很多，你只想把球踢好。",eff:{abil:1}}],
+    function(s){ return s.debutAge && s.wealth>=1000; },{tag:"生活"}),
+  EV("documentary",22,37,"纪录片拍摄","知名导演想拍你的纪录片，跟踪拍摄一整个赛季，包括更衣室和家里。镜头无处不在，拍吗？",
+    [{label:"拍，记录真实的我",hint:"名气暴涨，或隐私曝光",chance:.6,ok:{text:"纪录片大获好评，你的真实打动了所有人，商业价值飙升。",eff:{fame:14,wealth:1000}},no:{text:"更衣室片段引发争议，队友对你有了意见。",eff:{fame:8,abil:-1}}},
+     {label:"只拍球场部分",hint:"名气 +8，稳妥",text:"成片专业克制，球迷说这才是足球的样子。",eff:{fame:8,wealth:500}},
+     {label:"拒绝，保持神秘感",hint:"名气 +3，专注足球",text:"你拒绝了。有些故事，退役后再讲。",eff:{fame:3,abil:1}}],
+    function(s){ return s.fame>=55; },{tag:"生活"}),
+  EV("shirt_number",17,30,"选号码","球队给你三个号码选：象征核心的10号、传奇留下的7号、或者你青训时穿的27号。号码也是压力。",
+    [{label:"穿10号，我就是核心",hint:"名气 +7，压力山大",chance:.6,ok:{text:"10号球衣销量登顶，你配得上这个号码。",eff:{fame:9,wealth:400}},no:{text:"10号的压力压得你喘不过气，媒体天天拿你和前任比。",eff:{fame:5,abil:-1}}},
+     {label:"穿7号，继承传奇",hint:"名气 +8",text:"传奇亲自把球衣递给你。传承的仪式感拉满。",eff:{fame:8}},
+     {label:"穿27号，不忘初心",hint:"名气 +5，死忠粉最爱",text:"球迷说：他还是那个青训小孩。27号成了你的标志。",eff:{fame:5,pot:1}}],
+    function(s){ return !!s.debutAge; },{tag:"俱乐部"}),
+  EV("captain_vote",23,35,"队长投票","老队长退役，更衣室投票选新队长，你和另一位老将票数接近。拉票，还是随缘？",
+    [{label:"发表竞选演讲",hint:"大概率当选，名气大涨",chance:.65,ok:{text:"演讲打动全队，你戴上了袖标。更衣室从此你说了算。",eff:{fame:10,flag:{captain:1}}},no:{text:"演讲太用力反而翻车，老将当选，你尴尬了几周。",eff:{fame:3}}},
+     {label:"随缘，踢好球自然有人服",hint:"名气 +6",text:"你没拉票，票数却最高。威望这东西，装不出来。",eff:{fame:6,flag:{captain:1}}},
+     {label:"主动让贤，支持老将",hint:"名气 +7，更衣室和谐",text:"你公开支持老将，全队都说你格局大。袖标迟早是你的。",eff:{fame:7}}],
+    function(s){ return s.debutAge && s.ability>=78 && !s.flags.captain; },{tag:"俱乐部"}),
+  EV("young_rival",24,36,"小将抢位置","青训上来一个天才小将，位置和你一模一样，教练开始轮换你们。长江后浪推前浪，你怎么办？",
+    [{label:"带他练，良性竞争",hint:"名气 +7，能力保持",text:"你成了他的师父，教练说更衣室有你真好。竞争让你也不敢松懈。",eff:{fame:7,abil:1,flag:{mentor:1}}},
+     {label:"用表现压住他",hint:"能力 +1，或被取代",chance:.6,ok:{text:"你连续几场高光，小将只能继续等。姜还是老的辣。",eff:{abil:1,fame:6}},no:{text:"小将爆发，你坐上了替补席。时代的车轮滚滚向前。",eff:{fame:3,abil:-1}}},
+     {label:"申请转会，换个环境",hint:"财富 +500，名气起伏",text:"你体面离开，球迷拉横幅送别。新的更衣室，新的开始。",eff:{wealth:500,fame:4}}],
+    function(s){ return s.debutAge && s.age>=26; },{tag:"俱乐部"}),
+  EV("surgery_choice",17,36,"手术还是保守治疗","膝盖伤势，队医给出两个方案：手术根治休半年，或保守治疗边打边养。职业生涯的十字路口。",
+    [{label:"手术根治，长痛不如短痛",hint:"休半年，回来更健康",text:"手术成功，康复期你把上肢练成了麒麟臂。复出后膝盖再没疼过。",eff:{abil:1,injMul:.7}},
+     {label:"保守治疗，边打边养",hint:"不缺席，但隐患埋下",chance:.5,ok:{text:"你带伤踢完赛季，还拿了冠军。硬汉！",eff:{fame:9}},no:{text:"伤势加重，最终还是上了手术台，休得更久。",eff:{abil:-2,injMul:1.8}}},
+     {label:"去国外找顶级专家会诊",hint:"财富 -400，最优方案",text:"专家定制了康复计划，你恢复得比预期快一个月。钱花在刀刃上。",eff:{wealth:-400,abil:1,fame:3}}],
+    function(s){ return s.debutAge && s.totals.serious>=1; },{tag:"伤病"}),
+  EV("match_fixing",18,36,"假球诱惑","有人通过中间人联系你，开出天价让你在某场比赛「放放水」，还保证查不出来。你看着那串数字，沉默了。",
+    [{label:"拒绝并举报",hint:"名气大涨，清白一生",text:"你拒绝并向足协举报。事情曝光后，球迷说：这才是中国足球的脊梁。",eff:{fame:14}},
+     {label:"拒绝，但不声张",hint:"名气 +3，平安无事",text:"你拉黑了中间人，继续踢球。有些底线，守住就好。",eff:{fame:3}},
+     {label:"告诉教练和队长",hint:"名气 +8，更衣室警醒",text:"全队开了警示会。教练拍拍你的肩：好样的。",eff:{fame:8}}],
+    function(s){ return !!s.debutAge; },{tag:"生活"}),
+  EV("altitude_away",17,36,"高原客场","客场在海拔三千多米的高原，队友们头晕气喘，教练问谁能首发打满。体能，是你的武器吗？",
+    [{label:"主动请缨打满全场",hint:"名气 +8，或高原反应",chance:.6,ok:{text:"你在高原如履平地，跑动距离全场第一。体能怪兽！",eff:{fame:9,abil:1}},no:{text:"下半场你眼前发黑被换下，高原给了你一课。",eff:{fame:3,injMul:1.3}}},
+     {label:"提前一周去适应",hint:"名气 +6，稳妥",text:"提前适应让你状态在线，球队客场拿分。细节决定成败。",eff:{fame:6}},
+     {label:"申请轮换，保存体力打下一场",hint:"能力保持",text:"你轮休一场，下一场满血爆发。教练的轮换艺术。",eff:{abil:1}}],
+    function(s){ return !!s.debutAge; },{tag:"日常"}),
+  EV("winter_camp",15,34,"冬歇期特训","冬歇期三周假期，队友们去海岛度假，你的体能教练发来特训计划：去高原基地练三周。去吗？",
+    [{label:"去特训，卷死所有人",hint:"能力 +2，假期泡汤",text:"三周高原特训，下半程你体能碾压所有人。假期？退役再说。",eff:{abil:2}},
+     {label:"度假一周，特训两周",hint:"能力 +1，身心平衡",text:"劳逸结合，下半程状态稳中有升。",eff:{abil:1,fame:2}},
+     {label:"好好度假，陪家人",hint:"名气 +3，状态赌一把",chance:.55,ok:{text:"身心放松后你状态火热，假期是最好的充电。",eff:{fame:4,abil:1}},no:{text:"假期太放纵，归队体测不及格被罚款。",eff:{abil:-1,wealth:-100}}}],
+    function(s){ return !!s.debutAge; },{tag:"日常"}),
+  EV("fitness_test",16,36,"夏训体测","夏训第一天体测，教练盯着数据屏：体脂率、折返跑、纵跳。不达标的去预备队。你的数据如何？",
+    [{label:"休赛期一直自律，数据爆表",hint:"名气 +6，能力 +1",text:"你的数据全队第一，教练把你的报告贴在更衣室当标杆。",eff:{fame:6,abil:1}},
+     {label:"勉强达标，惊险过关",hint:"无事发生",text:"擦线过关，你暗暗发誓明年休赛期绝不放纵。",eff:{}},
+     {label:"体测前突击加练",hint:"达标或拉伤",chance:.6,ok:{text:"突击一周惊险达标，教练睁一只眼闭一只眼。",eff:{fame:2}},no:{text:"突击太猛肌肉拉伤，夏训大半报销。",eff:{injMul:1.7,abil:-1}}}],
+    function(s){ return !!s.debutAge; },{tag:"日常"}),
+  EV("game_endorsement",18,35,"足球游戏代言","一款足球游戏想请你做封面人物，能力值评分还让你亲自确认。你的评分，该给多少？",
+    [{label:"实事求是，评分我认",hint:"财富 +800，名气 +7",text:"游戏上线，你的能力值引发热议，球迷天天拿你打排位。",eff:{wealth:800,fame:7}},
+     {label:"要求调高评分，面子重要",hint:"名气暴涨或被群嘲",chance:.5,ok:{text:"高评分让你成了游戏里的神卡，玩家疯抢。",eff:{wealth:1000,fame:10}},no:{text:"评分虚高被玩家群嘲，梗图满天飞。",eff:{wealth:600,fame:4}}},
+     {label:"拒绝代言，专注足球",hint:"能力 +1",text:"你婉拒了。真实的球场，比游戏重要。",eff:{abil:1}}],
+    function(s){ return s.debutAge && s.fame>=45; },{tag:"生活"}),
+  EV("boot_deal",17,34,"球鞋合同","两家球鞋品牌抢你：一家给天价但鞋型不合脚，一家钱少但为你量身定制。脚，还是钱？",
+    [{label:"选合脚的，定制款",hint:"财富 +600，状态稳定",text:"定制球鞋如第二层皮肤，你的专属配色卖爆了。",eff:{wealth:600,fame:6}},
+     {label:"选天价合同",hint:"财富暴涨，或磨脚影响状态",chance:.55,ok:{text:"适应了新鞋，钱也落袋。双赢。",eff:{wealth:1600,fame:6}},no:{text:"鞋子磨脚起泡，几场比赛状态打折。",eff:{wealth:1600,abil:-1,injMul:1.2}}},
+     {label:"两家竞价，抬高身价",hint:"财富大涨，名气 +5",text:"经纪人一番运作，你的代言费翻了倍。商业头脑也是实力。",eff:{wealth:1300,fame:5}}],
+    function(s){ return s.debutAge && s.fame>=40; },{tag:"生活"}),
+  EV("coach_license",27,40,"考教练证","退役越来越近，足协开设教练培训班，同期学员都是退役名将。提前布局第二人生？",
+    [{label:"认真考，拿下A级证",hint:"退役转型加成，名气 +5",text:"你以优异成绩毕业。教练席上，迟早有你的位置。",eff:{fame:5,flag:{coach:1}}},
+     {label:"先考个基础证占位",hint:"名气 +3",text:"证书到手，未来多一条路。",eff:{fame:3,flag:{coach:1}}},
+     {label:"不考，踢到踢不动再说",hint:"能力保持",text:"你把全部精力留给球场。未来的事，未来再说。",eff:{abil:1}}],
+    function(s){ return s.debutAge && s.age>=29; },{tag:"老将"}),
+  EV("pundit_offer",28,40,"解说邀约","电视台邀你退役后做解说嘉宾，开价不菲，还能保持曝光。演播室，还是教练席？",
+    [{label:"接受，先客串几场试试",hint:"名气 +8，财富 +500",text:"你的解说专业又幽默，观众说比比赛还好看。",eff:{fame:8,wealth:500}},
+     {label:"拒绝，我要当教练",hint:"名气 +4，专注转型",text:"你婉拒了。你的战场在教练席，不在演播室。",eff:{fame:4,flag:{coach:1}}},
+     {label:"两边都试，斜杠人生",hint:"名气大涨，精力分散",chance:.6,ok:{text:"解说+教练两开花，你成了足坛最忙的人。",eff:{fame:11,wealth:600}},no:{text:"两头顾不上，解说翻车还被质疑不务正业。",eff:{fame:5,abil:-1}}}],
+    function(s){ return s.debutAge && s.age>=30 && s.fame>=50; },{tag:"老将"}),
+  EV("farewell_tour",31,40,"退役巡演","俱乐部提议为你办退役巡演，最后一场主场比赛全场起立。体面告别，还是再拼一年？",
+    [{label:"体面告别，巡演拉满",hint:"名气暴涨，光荣退役",text:"最后一场比赛，你进球后被换下，全场起立鼓掌三分钟。传奇落幕。",eff:{fame:15,flag:{retireNow:1}}},
+     {label:"再拼一年，不留遗憾",hint:"能力赌一把",chance:.55,ok:{text:"老将再战一年，还拿了个冠军。传奇续写。",eff:{fame:10,abil:1}},no:{text:"状态断崖下滑，晚节不保的议论来了。",eff:{fame:3,abil:-2}}},
+     {label:"低调退役，不搞仪式",hint:"名气 +7",text:"你悄悄挂靴，把舞台留给年轻人。球迷说：这就是格局。",eff:{fame:7,flag:{retireNow:1}}}],
+    function(s){ return s.debutAge && s.age>=33; },{tag:"老将"}),
+  EV("youth_academy",25,40,"办足球学校","家乡政府邀你办足球学校，挂你的名字，政府出地你出教练团队。青训，是中国足球的根。",
+    [{label:"全力投入，亲自选材",hint:"财富 -800，名气大涨",text:"学校开学，几百个孩子在你的球场上奔跑。十年后，这里会走出国脚。",eff:{wealth:-800,fame:13,flag:{charity:1}}},
+     {label:"挂名+出资，团队运营",hint:"财富 -400，名气 +8",text:"学校运转良好，你每年回去上几堂课。",eff:{wealth:-400,fame:8,flag:{charity:1}}},
+     {label:"婉拒，时机未到",hint:"专注生涯",text:"你承诺退役后一定回来。现在，先把球踢好。",eff:{abil:1}}],
+    function(s){ return s.debutAge && s.wealth>=1500; },{tag:"生活"}),
+  EV("free_agent",24,36,"自由身抉择","合同到期，你成为自由球员，没有转会费意味着签字费拉满。三家俱乐部排队，选钱、选冠军、还是选家乡？",
+    [{label:"选争冠队，冠军比钱重要",hint:"名气大涨，冠军概率升",text:"你加盟争冠热门，球迷说你为梦想而来。",eff:{fame:11,abil:1}},
+     {label:"选签字费最高的",hint:"财富暴涨",text:"签字费落袋，职业生涯的财务自由提前实现。",eff:{wealth:3500,fame:3}},
+     {label:"回老东家，落叶归根",hint:"名气大涨，忠诚传奇",text:"你回到了梦开始的地方，主场球迷哭着迎接你回家。",eff:{fame:13,flag:{oneClub:1}}}],
+    function(s){ return s.debutAge && s.ability>=76; },{tag:"转会"}),
+  EV("agent_commission",18,32,"经纪人佣金纠纷","经纪人要抽转会费的百分之十，合同里写的是百分之五。撕破脸，还是忍了？",
+    [{label:"按合同来，寸步不让",hint:"财富保住，关系紧张",chance:.6,ok:{text:"经纪人认怂按合同执行。规矩就是规矩。",eff:{wealth:300,fame:3}},no:{text:"经纪人消极怠工，你的转会运作被拖黄了。",eff:{fame:1,abil:-1}}},
+     {label:"多给一点，维护关系",hint:"财富 -300，未来好办事",text:"你多付了佣金，经纪人拍胸脯保证下次给你谈个大的。",eff:{wealth:-300,fame:2}},
+     {label:"换经纪公司，重新开始",hint:"名气 +4，财富小损",text:"新团队专业透明，你说早该换了。",eff:{fame:4,wealth:-100}}],
+    function(s){ return s.debutAge && s.wealth>=800; },{tag:"转会"}),
+  EV("set_piece",16,34,"定位球特训","教练发现你的脚法适合练定位球，每天训练后加练一百脚任意球。枯燥，但可能成为绝活。",
+    [{label:"练，一百脚一天不少",hint:"潜力 +1，绝活养成",chance:.65,ok:{text:"你的任意球成了球队大杀器，门将看到你站球前就头疼。",eff:{pot:1,fame:6}},no:{text:"练到脚踝发炎，绝活没成还耽误了训练。",eff:{injMul:1.3}}},
+     {label:"练点球，十二码更稳",hint:"名气 +4",text:"你成了队内第一点球手，关键时刻从不手软。",eff:{fame:4}},
+     {label:"不练，全面发展",hint:"能力 +1",text:"你把时间花在全面提升上，短板越来越少。",eff:{abil:1}}],
+    function(s){ return !!s.debutAge; },{tag:"日常"}),
+  EV("fan_conflict",17,36,"球迷倒戈","连续低迷，主场球迷开始嘘你，社交媒体全是骂声。看台上有人举着让你滚蛋的横幅。",
+    [{label:"赛后走向看台，鞠躬道歉",hint:"名气回升，球迷动容",text:"你向看台深深鞠躬，嘘声变成了掌声。真诚是最好的回应。",eff:{fame:8}},
+     {label:"用进球回击质疑",hint:"爆发或更低迷",chance:.55,ok:{text:"你梅开二度，跑向看台把手放在耳边。球迷疯了。",eff:{fame:12}},no:{text:"越想证明越踢不好，嘘声更大了。",eff:{fame:-5,abil:-1}}},
+     {label:"申请轮休，调整心态",hint:"状态恢复，名气小损",text:"你休整两周，回来时眼神清澈了。",eff:{abil:1,fame:-2}}],
+    function(s){ return !!s.debutAge; },{tag:"俱乐部"}),
+  EV("locker_faction",18,35,"更衣室派系","更衣室分成两派，老将派和少壮派明争暗斗，两边都来拉你站队。你站哪边？",
+    [{label:"谁都不站，踢好球",hint:"名气 +5，独善其身",text:"你专注训练，两派都拿你没办法。实力是最好的护身符。",eff:{fame:5,abil:1}},
+     {label:"站老将派，尊重资历",hint:"名气 +4，更衣室稳定",text:"老将们罩着你，你的出场时间稳了。",eff:{fame:4}},
+     {label:"当和事佬，弥合派系",hint:"领袖气质，名气大涨",chance:.6,ok:{text:"你组局让两派把话说开，球队空前团结，战绩飙升。",eff:{fame:11,flag:{captain:1}}},no:{text:"和稀泥两头不讨好，你成了派系斗争的牺牲品。",eff:{fame:2,abil:-1}}}],
+    function(s){ return !!s.debutAge; },{tag:"俱乐部"}),
+  EV("naturalization_rumor",20,33,"归化传闻","媒体传闻某国想归化你，开出天价，球迷炸锅：中国队的未来，怎么能去别国？",
+    [{label:"公开辟谣，我只为中国队踢球",hint:"名气暴涨，球迷爱戴",text:"你的声明上了热搜第一。球迷说：这才是中国球员的样子。",eff:{fame:14}},
+     {label:"不回应，让传闻飞",hint:"名气 +5，身价被抬高",text:"传闻抬高了你的身价，俱乐部主动送上加薪合同。",eff:{fame:5,wealth:800}},
+     {label:"私下拒绝，低调处理",hint:"名气 +4",text:"你婉拒了对方，事情悄悄平息。有些钱，不能赚。",eff:{fame:4}}],
+    function(s){ return s.ability>=82; },{tag:"国家队"}),
+  EV("promotion_race",17,34,"冲超/升级战","球队冲级只差一分，最后一轮客场作战，对手无欲无求但主场球迷山呼海啸。升级，意味着全队加薪。",
+    [{label:"全队压上，毕其功于一役",hint:"升级或功亏一篑",chance:.6,ok:{text:"绝杀升级！更衣室香槟喷得到处都是，你的名字写进队史。",eff:{fame:12,wealth:500}},no:{text:"久攻不下被绝平，升级梦碎，全队瘫坐在草皮上。",eff:{fame:4,abil:-1}}},
+     {label:"稳扎稳打，先守住一分",hint:"名气 +7，稳妥",text:"你指挥防线守住平局，靠净胜球惊险升级。老练！",eff:{fame:7,wealth:300}},
+     {label:"赛前动员，奖金翻倍承诺",hint:"名气 +8，财富小损",text:"你自掏腰包加奖金，全队嗷嗷叫着冲了出去，成功升级。",eff:{fame:9,wealth:-200}}],
+    function(s){ return s.debutAge && s.ability<85; },{tag:"关键战"}),
+  EV("social_media_gaffe",16,34,"社媒翻车","你深夜发了一条吐槽教练战术的动态，秒删但被截图，热搜爆了。俱乐部公关部电话打爆。",
+    [{label:"诚恳道歉，承认冲动",hint:"名气回升",text:"你的道歉诚恳，球迷原谅了，教练也给了台阶。",eff:{fame:5}},
+     {label:"硬刚到底，我说的是实话",hint:"名气暴涨或被雪藏",chance:.45,ok:{text:"球迷站你这边，教练调整了战术。你成了敢说真话的人。",eff:{fame:11}},no:{text:"教练把你雪藏三场，更衣室气氛降到冰点。",eff:{fame:4,abil:-2}}},
+     {label:"把账号交给团队打理",hint:"名气 +4，永绝后患",text:"从此你的账号只发比赛照，岁月静好。",eff:{fame:4,wealth:200}}],
+    function(s){ return !!s.debutAge; },{tag:"生活"}),
+  EV("hometown_honor",22,38,"家乡荣誉市民","家乡政府授予你荣誉市民称号，你的名字刻在市体育馆的荣誉墙上，父母在台下抹眼泪。",
+    [{label:"回乡领奖，捐建球场",hint:"名气大涨",text:"你当场宣布捐建家乡球场。荣誉墙上，你和这座城市一起发光。",eff:{fame:12,wealth:-600,flag:{charity:1},queue:"charity_school",queueDelay:2}},
+     {label:"低调领奖，陪父母吃饭",hint:"名气 +7",text:"仪式后你陪父母吃了顿家常菜。走得再远，根在这里。",eff:{fame:7}},
+     {label:"把奖杯送给启蒙教练",hint:"名气 +9，感恩",text:"启蒙教练老泪纵横：这孩子，没忘本。",eff:{fame:9}}],
+    function(s){ return s.fame>=60; },{tag:"生活"}),
+  EV("record_chase",26,38,"纪录追逐战","你距离队史出场纪录只差几场，教练问你：要不要为了纪录多踢一年？纪录，还是状态？",
+    [{label:"追纪录，传奇需要注脚",hint:"名气大涨",chance:.65,ok:{text:"你打破队史纪录，球衣被挂上球场荣誉墙。",eff:{fame:13}},no:{text:"为纪录硬撑导致受伤，纪录没破还伤了身体。",eff:{fame:5,injMul:1.6,abil:-1}}},
+     {label:"顺其自然，不强求",hint:"名气 +6",text:"你不刻意追纪录，反而踢得放松，纪录悄悄就破了。",eff:{fame:7,abil:1}},
+     {label:"把机会让给年轻人",hint:"名气 +8，格局",text:"你主动轮休给小将机会。纪录是死的，传承是活的。",eff:{fame:8,flag:{mentor:1}}}],
+    function(s){ return s.debutAge && s.totals.apps>=250; },{tag:"老将"}),
+  EV("youth_mentor",12,17,"青训导师","青训营请来退役国脚当导师，一对一指导名额只有一个，几十个孩子抢。你怎么争取？",
+    [{label:"训练后主动加练给他看",hint:"潜力 +2",text:"导师被你的勤奋打动，选了你。他的经验，让你少走三年弯路。",eff:{pot:2}},
+     {label:"在对抗赛中拼命表现",hint:"潜力 +1，名气 +3",chance:.6,ok:{text:"你一场对抗赛闪耀全场，导师点名要你。",eff:{pot:1,fame:3}},no:{text:"太想表现反而失误连连，名额给了别人。",eff:{fame:1}}},
+     {label:"虚心请教，先做朋友",hint:"潜力 +1",text:"你天天缠着导师问问题，他说你像年轻时的他。",eff:{pot:1}}],
+    function(s){ return !s.debutAge; },{tag:"青训"}),
+  EV("school_team",12,16,"校队还是青训","学校校队要打全国中学生联赛，班主任和青训教练都来抢你。两边的时间撞了。",
+    [{label:"打校队联赛，为学校争光",hint:"名气 +6，潜力小涨",text:"你带校队杀进全国四强，全校都是你的粉丝。",eff:{fame:6,pot:1}},
+     {label:"专注青训，职业路优先",hint:"潜力 +2",text:"你婉拒了校队。职业球员的取舍，从小就要学会。",eff:{pot:2}},
+     {label:"两边都打，累并快乐着",hint:"名气 +5，受伤风险升",chance:.6,ok:{text:"你两线作战还拿了联赛最佳球员，铁人少年！",eff:{fame:7,pot:1}},no:{text:"疲劳积累拉伤了肌肉，两边都耽误了。",eff:{injMul:1.6,fame:3}}}],
+    function(s){ return !s.debutAge; },{tag:"青训"}),
+  EV("parents_sacrifice",12,18,"父母的付出","你发现父母为了供你踢球，悄悄卖掉了家里的车，妈妈还多打了一份工。那天训练，你格外拼命。",
+    [{label:"把这份恩情记在心里，拼命练",hint:"潜力 +2",text:"你训练量翻倍，教练问你受什么刺激了。你说：我想让爸妈过上好日子。",eff:{pot:2}},
+     {label:"跟父母谈心，减轻他们负担",hint:"心态成熟，潜力 +1",text:"一家人抱头痛哭后更团结了。你的心，稳了。",eff:{pot:1,fame:2}},
+     {label:"打工补贴家用",hint:"名气 +3，训练时间减少",text:"你周末去球场当球童赚钱。穷人的孩子早当家。",eff:{fame:3,wealth:50}}],
+    function(s){ return !s.debutAge; },{tag:"青训"})
 ];
 
 /* 球王路线：每个事件的最优抉择下标（挑战模式里打 ★ 印记）。
@@ -1170,7 +1443,8 @@ var EVENTS = [
 var ROUTE={trial:0,switchpos:0,study:0,street:0,growth:1,cut:0,idol:0,debuteve:0,
   giantoffer:0,newcoach:0,contract:1,national:0,worldcup:0,rehab:1,saudi:1,captain:0,
   locker:1,media:0,sponsor:1,rival:0,penalty:0,mentor:0,diet:0,fans:0,agent:0,
-  charity:0,qualifier:0,retireplan:0,oldcontract:0,training:0,form:0};
+  charity:0,qualifier:0,retireplan:0,oldcontract:0,training:0,form:0,
+  value_surge:0,three_offers:0,loan_move:0,release_clause:0,derby:1,relegation:1,ucl_night:1,asia_cup:1,wc_qualifier:1,var_drama:1,nutritionist:0,psychologist:0,family_time:1,baby:1,esports_team:1,documentary:1,shirt_number:2,captain_vote:1,young_rival:0,surgery_choice:2,match_fixing:0,altitude_away:1,winter_camp:1,fitness_test:0,game_endorsement:0,boot_deal:0,coach_license:0,pundit_offer:0,farewell_tour:0,youth_academy:1,free_agent:0,agent_commission:0,set_piece:0,fan_conflict:0,locker_faction:2,naturalization_rumor:0,promotion_race:1,social_media_gaffe:2,hometown_honor:0,record_chase:1,youth_mentor:0,school_team:1,parents_sacrifice:0};
 function routeChoice(ev){ return (ev.id in ROUTE)?ROUTE[ev.id]:0; }
 
 /* ================= career engine ================= */
@@ -1213,13 +1487,16 @@ function newCareer(posId, talents, attrs, opts){
     pos:pos, talents:talents, attrs:attrs, mods:mods,
     potential:potential, ability:clamp(34+weightedAttr(pos,attrs)*1.2+rnd(-2,2),32,56),
     peak:0, age:12, year:2026, debutAge:0, retireAge:0, retireReason:"",
-    fame:clamp(2+mods.fame,0,60), wealth:0, clubName:"青训学院", lastTier:"youth",
+    fame:clamp(2+mods.fame,0,60), wealth:0, marketValue:0, peakValue:0, peakValueAge:12, valueHistory:[], clubName:"青训学院", lastTier:"youth",
     totals:{apps:0,goals:0,assists:0,clean:0,caps:0,wcApps:0,trophies:0,ucl:0,wcTitles:0,serious:0,seasons:0,captainSeasons:0,ballon:0,giantCaptainSeasons:0,transfers:0,peakAge:12,ability33:0},
     flags:{}, usedEvents:[], log:[], done:false,
     pending:[], history:[], seed:opts.seed||currentSeed, mode:opts.mode||"normal",
     date:opts.date||"", challenge:!!opts.challenge
   };
   careerObj.history.push({age:12, ability:Math.round(careerObj.ability)});
+  careerObj.marketValue=marketValueOf(careerObj);
+  careerObj.peakValue=careerObj.marketValue;
+  careerObj.valueHistory.push({age:12,value:careerObj.marketValue});
   return careerObj;
 }
 function eventById(id){ for(var i=0;i<EVENTS.length;i++) if(EVENTS[i].id===id) return EVENTS[i]; return null; }
@@ -1311,11 +1588,11 @@ function playSeason(s, eff){
     s.clubName = pick(CLUBS[tier]); s.lastTier=tier;
     if(s.debutAge && tier!=="youth"){
       if(hadClub) s.totals.transfers++;
-      notes.push("转会加盟 <b>"+s.clubName+"</b>（"+TIER_NAME[tier]+"）。");
+      var fee=Math.round(marketValueOf(s)*rnd(.8,1.3)*20)/20; rec.transferFee=fee; notes.push("转会加盟 <b>"+s.clubName+"</b>（"+TIER_NAME[tier]+"），转会费约 <b>"+fmtValue(fee)+"</b>。");
     }
   } else if(s.debutAge && !s.flags.oneClub && !s.flags.saudi && CLUBS[tier].length>1 && chance(.10)){
     var others=CLUBS[tier].filter(function(c){ return c!==s.clubName; });
-    if(others.length){ s.clubName=pick(others); s.totals.transfers++; notes.push("转会加盟 <b>"+s.clubName+"</b>，换个环境重新证明自己。"); }
+    if(others.length){ s.clubName=pick(others); s.totals.transfers++; var fee2=Math.round(marketValueOf(s)*rnd(.8,1.25)*20)/20; rec.transferFee=fee2; notes.push("转会加盟 <b>"+s.clubName+"</b>，转会费约 <b>"+fmtValue(fee2)+"</b>，换个环境重新证明自己。"); }
   }
   rec.tier=tier; rec.club=s.clubName;
 
@@ -1394,6 +1671,21 @@ function playSeason(s, eff){
   if(!s.history) s.history=[];
   s.history.push({age:s.age, ability:Math.round(s.ability)});
 
+  /* 德转身价更新 */
+  var prevValue=s.marketValue||0;
+  s.marketValue=marketValueOf(s);
+  if(!s.valueHistory) s.valueHistory=[];
+  s.valueHistory.push({age:s.age,value:s.marketValue});
+  if(s.marketValue>(s.peakValue||0)){ s.peakValue=s.marketValue; s.peakValueAge=s.age; }
+  rec.value=s.marketValue; rec.valueDelta=Math.round((s.marketValue-prevValue)*20)/20;
+  var milestones=[[200,"身价突破 <b>€2亿</b>！德转历史级估值"],[100,"身价破亿！<b>亿元先生</b>诞生"],[50,"身价突破 <b>€5000万</b>，欧洲一线身价"],[20,"身价突破 <b>€2000万</b>，五大联赛主力价"],[8,"身价突破 <b>€800万</b>，中超标王级"],[2,"身价突破 <b>€200万</b>"]];
+  for(var mi=0;mi<milestones.length;mi++){
+    if(prevValue<milestones[mi][0] && s.marketValue>=milestones[mi][0]){
+      notes.push("<span class='good'>德转更新：</span>"+milestones[mi][1]+"（现 "+fmtValue(s.marketValue)+"）。"); break;
+    }
+  }
+  if(prevValue>=5 && s.marketValue<prevValue*.55) notes.push("<span class='bad'>德转更新：</span>身价跳水至 "+fmtValue(s.marketValue)+"，伤病/年龄被市场计价了。");
+
   /* retirement checks */
   var retire="";
   if(careerEnding) retire="重伤导致生涯报销，含泪挂靴";
@@ -1414,7 +1706,7 @@ function legendScore(s){
   var score = t.goals*1.5 + t.assists*1.1 + t.clean*.85 + t.trophies*26 + t.ucl*50
     + t.wcTitles*220 + t.wcApps*7 + t.caps*2.2 + Math.max(0,s.peak-72)*14
     + t.ballon*100 + t.giantCaptainSeasons*8 + s.mods.legend
-    + s.fame*1.1 + t.captainSeasons*8 + (s.mods.scholar?40:0)
+    + s.fame*1.1 + Math.min(90,(s.peakValue||0)*.45) + t.captainSeasons*8 + (s.mods.scholar?40:0)
     + (s.flags.charity?30:0) + (s.flags.coach?25:0) + (s.flags.mentor?20:0) + (s.flags.study?20:0);
   if(!s.debutAge) score=Math.min(score,60);
   return Math.round(score);
@@ -2040,6 +2332,7 @@ function statusHTML(s){
     +'<div class="cell"><div class="k">能力</div><div class="v">'+Math.round(s.ability)+'</div></div>'
     +'<div class="cell"><div class="k">俱乐部</div><div class="v small">'+s.clubName+'</div></div>'
     +'<div class="cell"><div class="k">名气</div><div class="v">'+Math.round(s.fame)+'</div></div>'
+    +'<div class="cell"><div class="k">德转身价</div><div class="v value">'+fmtValue(s.marketValue!==undefined?s.marketValue:marketValueOf(s))+'</div></div>'
     +'</div>';
 }
 
@@ -2153,6 +2446,7 @@ function renderResult(){
       +'<div class="sg"><div class="k">场均评分</div><div class="v" data-count="'+rec.rating.toFixed(2)+'" data-dec="2">'+rec.rating.toFixed(2)+'</div></div>'
       +'<div class="sg"><div class="k">能力</div><div class="v">'+Math.round(rec.ability)+deltaHTML+'</div></div>'
       +'<div class="sg"><div class="k">'+(rec.youth?"名气":"年薪(万)")+'</div><div class="v">'+(rec.youth?Math.round(s.fame):fmtMoney(rec.salary||0))+'</div></div>'
+      +'<div class="sg"><div class="k">德转身价</div><div class="v" style="font-size:16px">'+fmtValue(rec.value!==undefined?rec.value:s.marketValue)+'</div></div>'
       +'</div>';
   if(rec.notes.length) html+='<p class="season-note">'+rec.notes.join("<br>")+'</p>';
   html+='<div class="row-btns">';
@@ -2188,6 +2482,7 @@ function reportText(s,g){
     "出场 "+t.apps+"｜进球 "+t.goals+"｜助攻 "+t.assists+(t.clean?"｜零封 "+t.clean:""),
     "冠军 "+t.trophies+" 座"+(t.ucl?"（欧冠 "+t.ucl+"）":"")+"｜中国队 "+t.caps+" 场"+(t.wcApps?"｜世界杯 "+t.wcApps+" 场":"")+(t.wcTitles?"｜世界杯冠军！":""),
     "金球奖 "+t.ballon+" 次｜豪门队长 "+t.giantCaptainSeasons+" 季｜转会 "+t.transfers+" 次",
+    "巅峰身价："+fmtValue(s.peakValue||0)+"（"+(s.peakValueAge||s.age)+"岁，"+valueTierLabel(s.peakValue||0)+"）｜退役身价："+fmtValue(s.marketValue||0),
     "重伤 "+t.serious+" 次｜生涯总收入约 "+fmtMoney(s.wealth)+"元",
     "传奇指数："+g.score+"｜评级："+g.g+" · "+g.title+"【印章："+g.stamp+"】",
     "—— "+verdict(s,g)
@@ -2224,6 +2519,8 @@ function renderReport(){
     +'<div class="sg"><div class="k">转会</div><div class="v">'+t.transfers+' 次</div></div>'
     +'<div class="sg"><div class="k">重伤</div><div class="v">'+t.serious+' 次</div></div>'
     +'<div class="sg"><div class="k">总收入</div><div class="v" style="font-size:18px">'+fmtMoney(s.wealth)+'元</div></div>'
+    +'<div class="sg"><div class="k">巅峰身价</div><div class="v" style="font-size:16px">'+fmtValue(s.peakValue||0)+'</div></div>'
+    +'<div class="sg"><div class="k">身价评级</div><div class="v" style="font-size:14px">'+valueTierLabel(s.peakValue||0)+'</div></div>'
     +'</div>'
     +'<textarea class="report-text secondary" id="report-text" readonly>'+esc(reportText(s,g))+'</textarea>'
     +'<div class="copy-ok" id="copy-ok"></div>'
@@ -2337,7 +2634,7 @@ function drawReportCanvas(s,g){
     ["进球 / 助攻",t.goals+" / "+t.assists,"零封",String(t.clean)],
     ["冠军",t.trophies+"座"+(t.ucl?"（欧冠"+t.ucl+"）":""),"国家队",t.caps+"场"],
     ["世界杯",t.wcApps+"场"+(t.wcTitles?" · 冠军":""),"金球奖",t.ballon+"次"],
-    ["重伤",t.serious+"次","生涯收入",fmtMoney(s.wealth)+"元"]
+    ["重伤",t.serious+"次","巅峰身价",fmtValue(s.peakValue||0)]
   ];
   var ty=sealY+120;
   ctx.textAlign="left";
@@ -2448,6 +2745,7 @@ function restoreGame(data){
     c.mods=talentMods(c.talents);
     if(!c.pending) c.pending=[];
     if(!c.history) c.history=[{age:c.age,ability:Math.round(c.ability)}];
+    if(c.marketValue===undefined){ c.marketValue=marketValueOf(c); c.peakValue=c.marketValue; c.peakValueAge=c.age; c.valueHistory=[{age:c.age,value:c.marketValue}]; }
     career=c;
     setup={ pos:c.pos.id, drawn:c.talents.slice(), chosen:c.talentIds.slice(),
       attrs:Object.assign({},c.attrs), seed:c.seed, mode:c.mode, date:c.date, seedInput:"" };
