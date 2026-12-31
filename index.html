@@ -1950,32 +1950,77 @@ function showTutorial(thenStart){
   document.getElementById("btn-how-close").onclick=function(){ sfx("click"); dismissOverlay(); };
   document.getElementById("btn-how-start").onclick=function(){ sfx("select"); dismissOverlay(); };
 }
-/* 意见箱 + 更新日志: 建议攒一轮, 挑能做的做, 做完写在这。不合适的就不做。 */
+/* 意见箱 + 更新日志: 建议真发送。填了作者邮箱就走表单转发到邮箱(微信内页内提交),
+   没填则跳 GitHub Issue 预填页提交, 作者/Oscar 都能收到。复制是兜底。 */
+var FEEDBACK_EMAIL="1410453714@qq.com"; /* 作者 QQ 邮箱填这里, 意见直接发到邮箱 */
 function showFeedback(){
   openSheet(
-    '<h2>意见箱</h2><p class="sheet-sub">想改哪，说一句。写完复制下来，发给作者就行。</p>'
+    '<h2>意见箱</h2><p class="sheet-sub">想改哪，说一句，点发送就真发到作者那。</p>'
     +'<h3 class="serif" style="margin:4px 0 2px">这一版改了什么</h3>'
     +'<ul class="fb-list">'
+    +'<li>意见箱能真发了，不用再复制来复制去。</li>'
     +'<li>天赋带冲突了，抽到一对只能选一个。</li>'
     +'<li>队友跟你处得怎么样藏起来了，转会续约时才看得出。</li>'
     +'<li>天赋不标好坏了，描述也说人话了。</li>'
     +'<li>身价自己会算，公式不摆出来。</li>'
-    +'<li>教练信不信你，换着法子告诉你，不光看眼神。</li>'
     +'</ul>'
     +'<label for="fb-text" style="font-weight:700;display:block;margin-bottom:6px">你的建议</label>'
-    +'<textarea class="fb-text" id="fb-text" placeholder="比如：边后卫太难了 / 想要个守门员专属事件 / 某个选项太亏"></textarea>'
+    +'<textarea class="fb-text" id="fb-text" maxlength="1000" placeholder="比如：边后卫太难了 / 想要个守门员专属事件 / 某个选项太亏"></textarea>'
     +'<p class="save-msg" id="fb-msg" aria-live="polite"></p>'
-    +'<div class="row-btns"><button type="button" class="btn btn-main" id="btn-fb-copy">复制建议，发给作者</button>'
+    +'<div class="row-btns"><button type="button" class="btn btn-main" id="btn-fb-send">发送意见</button>'
+    +'<button type="button" class="btn" id="btn-fb-copy">复制建议</button>'
     +'<button type="button" class="btn" id="btn-fb-close">关闭</button></div>'
   );
+  function fbText(){
+    var ta=document.getElementById("fb-text");
+    return String(ta.value||"").trim();
+  }
+  function fbMsg(t,err){
+    var msg=document.getElementById("fb-msg");
+    msg.textContent=t; msg.className="save-msg"+(err?" err":"");
+  }
   document.getElementById("btn-fb-close").onclick=function(){ sfx("click"); dismissOverlay(); };
   document.getElementById("btn-fb-copy").onclick=function(){
-    var ta=document.getElementById("fb-text"), msg=document.getElementById("fb-msg");
-    var text=String(ta.value||"").trim();
-    if(!text){ msg.textContent="先写一句再复制。"; msg.className="save-msg err"; ta.focus(); return; }
+    var text=fbText();
+    if(!text){ fbMsg("先写一句再复制。",true); document.getElementById("fb-text").focus(); return; }
     copyText("【足球人生重开 · 建议】"+text,function(){
-      sfx("select"); msg.textContent="复制好了，发给作者就行。攒够一轮，挑能做的做。"; msg.className="save-msg";
-    },function(){ ta.focus(); ta.select(); msg.textContent="已选中，长按复制即可。"; msg.className="save-msg"; });
+      sfx("select"); fbMsg("复制好了，粘贴发给作者就行。");
+    },function(){
+      var ta=document.getElementById("fb-text"); ta.focus(); ta.select();
+      fbMsg("已选中，长按复制即可。");
+    });
+  };
+  document.getElementById("btn-fb-send").onclick=function(){
+    var text=fbText(), btn=document.getElementById("btn-fb-send");
+    if(!text){ fbMsg("先写一句再发送。",true); document.getElementById("fb-text").focus(); return; }
+    var body=text+"\n\n——来自《足球人生重开》意见箱 "+new Date().toLocaleString();
+    if(FEEDBACK_EMAIL){
+      btn.disabled=true; btn.textContent="发送中…";
+      fetch("https://formsubmit.co/ajax/"+FEEDBACK_EMAIL,{
+        method:"POST",
+        headers:{"Content-Type":"application/json","Accept":"application/json"},
+        body:JSON.stringify({_subject:"【足球人生重开】新意见",message:body})
+      }).then(function(r){ return r.json(); }).then(function(d){
+        btn.disabled=false; btn.textContent="发送意见";
+        if(d&&(d.success===true||d.success==="true")){
+          sfx("great"); fbMsg("发好了，作者邮箱能收到。攒够一轮，挑能做的做。");
+          document.getElementById("fb-text").value="";
+        }else{ throw new Error("send failed"); }
+      }).catch(function(){
+        btn.disabled=false; btn.textContent="发送意见";
+        fbMsg("直发没成，改用邮件发送…",true);
+        window.location.href="mailto:"+FEEDBACK_EMAIL
+          +"?subject="+encodeURIComponent("【足球人生重开】新意见")
+          +"&body="+encodeURIComponent(body);
+      });
+    }else{
+      var url="https://github.com/CKC911/football-manager/issues/new"
+        +"?title="+encodeURIComponent("【意见】"+text.slice(0,40))
+        +"&body="+encodeURIComponent(body);
+      sfx("select");
+      fbMsg("已打开提交页，点绿色按钮就发到作者那。没打开就用复制。");
+      window.open(url,"_blank");
+    }
   };
 }
 function confirmSheet(title,body,confirmLabel,onConfirm){
