@@ -1996,17 +1996,21 @@ function showFeedback(){
     var body=text+"\n\n——来自《足球人生重开》意见箱 "+new Date().toLocaleString();
     if(FEEDBACK_EMAIL){
       btn.disabled=true; btn.textContent="发送中…";
+      var ctl=(window.AbortController?new AbortController():null);
+      var timer=ctl?setTimeout(function(){ctl.abort();},8000):null;
       fetch("https://formsubmit.co/ajax/"+FEEDBACK_EMAIL,{
         method:"POST",
         headers:{"Content-Type":"application/json","Accept":"application/json"},
-        body:JSON.stringify({_subject:"【足球人生重开】新意见",message:body})
-      }).then(function(r){ return r.json(); }).then(function(d){
+        body:JSON.stringify({_subject:"【足球人生重开】新意见",message:body}),
+        signal:ctl?ctl.signal:undefined
+      }).then(function(r){ if(timer)clearTimeout(timer); return r.json(); }).then(function(d){
         btn.disabled=false; btn.textContent="发送意见";
         if(d&&(d.success===true||d.success==="true")){
           sfx("great"); fbMsg("发好了，作者邮箱能收到。攒够一轮，挑能做的做。");
           document.getElementById("fb-text").value="";
         }else{ throw new Error("send failed"); }
       }).catch(function(){
+        if(timer)clearTimeout(timer);
         btn.disabled=false; btn.textContent="发送意见";
         fbMsg("直发没成，改用邮件发送…",true);
         window.location.href="mailto:"+FEEDBACK_EMAIL
