@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>校园竞技场 · 3D竞技场</title>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>囚禁中学 · 3D竞技场</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;height:100%;background:#100d0a;color:#f3ead8;font-family:"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
 #app{height:100%;display:flex;flex-direction:column}header{padding:18px 16px 6px;display:flex;justify-content:space-between;align-items:flex-end;background:linear-gradient(180deg,#241d16,#171310)}header b{font-size:28px;letter-spacing:3px;font-weight:900}header span{font-size:12px;color:#a99a7e}
@@ -15,7 +15,7 @@
 #end{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#100d0ab8;flex-direction:column;gap:14px;z-index:5}#end h1{margin:0;font-size:38px;color:#f3ead8;letter-spacing:4px}#endS{color:#cbbd9c;font-size:15px}#end button{padding:14px 36px;font-size:17px;font-weight:800;border-radius:999px;border:2px solid #ffffff40;background:#7a3b2e;color:#f5f1e8;box-shadow:0 4px 0 #0d0a07}
 .tip{padding:8px 14px;font-size:12px;color:#a99a7e;background:#171310;text-align:center}@media(max-width:560px){.grid{grid-template-columns:1fr 1fr;gap:10px}header b{font-size:23px}.bar{flex-basis:128px;padding:5px 7px}.bar label{font-size:11px}#timer{font-size:16px;padding:3px 10px}#banner{font-size:18px;max-width:92vw;white-space:normal}#joy{width:118px;height:118px;left:14px}#stick{left:32px;top:32px;width:54px;height:54px}.btns{width:176px;height:164px;right:12px}#bAtk{width:84px;height:84px}#wpn{top:86px}}
 </style></head><body><div id="app">
-<header><b>校园竞技场 · 3D竞技场</b><span>教室操场 · 走位躲弹 · 绝技</span></header>
+<header><b>囚禁中学 · 3D竞技场</b><span>教室操场 · 走位躲弹 · 绝技</span></header>
 <div id="select"><h2>选角色 · 对手随机 · 90秒毒圈</h2><div style="margin:0 0 12px;display:flex;gap:10px"><button class="card" id="mClassic" style="padding:12px 20px;border-color:#c9a86a;white-space:nowrap;font-weight:800;font-size:15px">经典对决</button><button class="card" id="mBrawl" style="padding:12px 20px;white-space:nowrap;font-weight:800;font-size:15px">60秒乱斗</button></div><div class="grid" id="grid"></div></div>
 <div id="game"><canvas id="cv"></canvas>
 <div id="hud"><div class="bar"><label><span id="pn"></span><span id="php"></span></label><div class="hp"><i id="ph"></i></div><div class="en"><i id="pe"></i></div></div><div id="timer">2:30</div><div class="bar"><label><span id="en2"></span><span id="ehp"></span></label><div class="hp"><i id="eh"></i></div><div class="en"><i id="ee"></i></div></div></div>
@@ -26,22 +26,22 @@
 <div class="tip">手机：左摇杆走位，右按钮普攻/技能/绝技。电脑：WASD/方向键，J普攻，空格技能，L绝技。课桌是掩体，能挡弹。</div></div>
 <script>
 const CHARS=[
-{id:'yanxia',name:'雪融剑客',icon:'🗡️',skill:'剑出无痕·预判',desc:'开盾反弹',line:'剑出无痕。',hp:1500,sp:7.2,col:[.55,.8,.92],body:[.45,1.15,.3],prop:'sword',hat:[.9,.95,1]},
-{id:'siling',name:'手表少年',icon:'⌚',skill:'偷时间',desc:'减速偷能量',line:'时间在我手里。',hp:1500,sp:7.4,col:[.25,.45,.25],body:[.62,.85,.42],prop:'watch',hat:[.15,.3,.15]},
-{id:'antibiotics',name:'画册少年',icon:'🎨',skill:'临摹画册',desc:'复制打回',line:'这张可是新作。',hp:1470,sp:7.2,col:[.95,.95,.95],body:[.6,.9,.45],prop:'book',hat:[.9,.5,.55]},
-{id:'renji',name:'发呆少年',icon:'💤',skill:'发呆蓄力',desc:'蓄力爆发',line:'作业……不做。',hp:1575,sp:6.8,col:[.65,.68,.72],body:[.55,1,.4],prop:'antenna',hat:[.4,.42,.45]},
-{id:'cuihu',name:'严厉老师',icon:'🔦',skill:'早自习点名',desc:'沉默3秒',line:'都给我坐好。',hp:1800,sp:6.9,col:[.22,.22,.25],body:[.5,1.2,.35],prop:'torch',hat:[.1,.1,.12]},
-{id:'wangjin',name:'喇叭少年',icon:'📣',skill:'喊人·赌一把',desc:'赌震慑',line:'来人！',hp:1530,sp:7.2,col:[.68,.32,.26],body:[.68,.88,.5],prop:'horn',hat:[.95,.8,.2]},
-{id:'soldierboy',name:'情歌少年',icon:'🎵',skill:'战地情歌',desc:'魅惑打偏',line:'This song is for you.',hp:1560,sp:7.3,col:[.3,.5,.3],body:[.48,1.05,.32],prop:'guitar',hat:[.95,.6,.7]},
-{id:'dong',name:'肌肉少年',icon:'🏀',skill:'肌肉冲撞',desc:'突进击退',line:'稳住，慢慢来。',hp:1770,sp:7,col:[.78,.48,.28],body:[.78,1.05,.55],prop:'ball',hat:[.6,.4,.25]},
-{id:'dashen',name:'手速少年',icon:'👀',skill:'手速三连',desc:'三连射',line:'就是这个眼神。',hp:1440,sp:7.6,col:[.92,.88,.75],body:[.46,1.12,.3],prop:'eyes',hat:[.15,.12,.1]},
-{id:'onion',name:'小说少年',icon:'🧅',skill:'斜眼催泪',desc:'掉血区',line:'别打扰我看书。',hp:1485,sp:7.2,col:[.75,.65,.9],body:[.6,.92,.45],prop:'novel',hat:[.85,.8,.95]},
-{id:'loushu',name:'手柄少年',icon:'🕹️',skill:'旮旯存档',desc:'存档读档',line:'这个选项，我选过一百次了。',hp:1500,sp:7.1,col:[.12,.12,.14],body:[.5,.95,.35],prop:'pad',hat:[.2,.9,.4]},
-{id:'xiaogui',name:'耳机少年',icon:'🎧',skill:'摇人',desc:'召唤兄弟',line:'朋友多，就是底气。',hp:1455,sp:7.5,col:[.48,.32,.58],body:[.46,.85,.34],prop:'phones',hat:[.1,.1,.1]},
-{id:'hezheng',name:'狂跑少年',icon:'🌃',skill:'狂跑连环',desc:'连环冲撞',line:'跑起来就没人追得上。',hp:1515,sp:8.3,col:[.3,.58,.52],body:[.46,1,.3],prop:'scarf',hat:[.9,.9,.9]},
-{id:'laofeng',name:'主任',icon:'🫳',skill:'收技能',desc:'封印6秒',line:'拿来吧你。',hp:1875,sp:6.8,col:[.1,.15,.35],body:[.66,1,.48],prop:'seal',hat:[.35,.35,.38]}];
+{id:'yanxia',name:'檐下雪融时',icon:'🗡️',skill:'剑出无痕·预判',desc:'开盾反弹',line:'剑出无痕。',hp:1500,sp:7.2,col:[.55,.8,.92],body:[.45,1.15,.3],prop:'sword',hat:[.9,.95,1]},
+{id:'siling',name:'司令',icon:'⌚',skill:'偷时间',desc:'减速偷能量',line:'时间在我手里。',hp:1500,sp:7.4,col:[.25,.45,.25],body:[.62,.85,.42],prop:'watch',hat:[.15,.3,.15]},
+{id:'antibiotics',name:'Antibiotics',icon:'🎨',skill:'临摹画册',desc:'复制打回',line:'这张可是新作。',hp:1470,sp:7.2,col:[.95,.95,.95],body:[.6,.9,.45],prop:'book',hat:[.9,.5,.55]},
+{id:'renji',name:'人机',icon:'💤',skill:'发呆蓄力',desc:'蓄力爆发',line:'作业……不做。',hp:1575,sp:6.8,col:[.65,.68,.72],body:[.55,1,.4],prop:'antenna',hat:[.4,.42,.45]},
+{id:'cuihu',name:'崔胡',icon:'🔦',skill:'早自习点名',desc:'沉默3秒',line:'都给我坐好。',hp:1800,sp:6.9,col:[.22,.22,.25],body:[.5,1.2,.35],prop:'torch',hat:[.1,.1,.12]},
+{id:'wangjin',name:'王进',icon:'📣',skill:'叫爸爸·赌一把',desc:'赌震慑',line:'爸爸！',hp:1530,sp:7.2,col:[.68,.32,.26],body:[.68,.88,.5],prop:'horn',hat:[.95,.8,.2]},
+{id:'soldierboy',name:'士兵男孩',icon:'🎵',skill:'战地情歌',desc:'魅惑打偏',line:'This song is for you.',hp:1560,sp:7.3,col:[.3,.5,.3],body:[.48,1.05,.32],prop:'guitar',hat:[.95,.6,.7]},
+{id:'dong',name:'董',icon:'🏀',skill:'肌肉冲撞',desc:'突进击退',line:'稳住，慢慢来。',hp:1770,sp:7,col:[.78,.48,.28],body:[.78,1.05,.55],prop:'ball',hat:[.6,.4,.25]},
+{id:'dashen',name:'大神',icon:'👀',skill:'手速三连',desc:'三连射',line:'就是这个眼神。',hp:1440,sp:7.6,col:[.92,.88,.75],body:[.46,1.12,.3],prop:'eyes',hat:[.15,.12,.1]},
+{id:'onion',name:'洋葱',icon:'🧅',skill:'斜眼催泪',desc:'掉血区',line:'别打扰我看书。',hp:1485,sp:7.2,col:[.75,.65,.9],body:[.6,.92,.45],prop:'novel',hat:[.85,.8,.95]},
+{id:'loushu',name:'娄舒新',icon:'🕹️',skill:'旮旯存档',desc:'存档读档',line:'这个选项，我选过一百次了。',hp:1500,sp:7.1,col:[.12,.12,.14],body:[.5,.95,.35],prop:'pad',hat:[.2,.9,.4]},
+{id:'xiaogui',name:'小鬼',icon:'🎧',skill:'摇人',desc:'召唤兄弟',line:'朋友多，就是底气。',hp:1455,sp:7.5,col:[.48,.32,.58],body:[.46,.85,.34],prop:'phones',hat:[.1,.1,.1]},
+{id:'hezheng',name:'何政华',icon:'🌃',skill:'狂跑连环',desc:'连环冲撞',line:'跑起来就没人追得上。',hp:1515,sp:8.3,col:[.3,.58,.52],body:[.46,1,.3],prop:'scarf',hat:[.9,.9,.9]},
+{id:'laofeng',name:'老冯',icon:'🫳',skill:'收技能',desc:'封印6秒',line:'拿来吧你。',hp:1875,sp:6.8,col:[.1,.15,.35],body:[.66,1,.48],prop:'seal',hat:[.35,.35,.38]}];
 const PHOTOS={};
-const EXW={yanxia:'融雪剑',siling:'零点钟表',antibiotics:'临摹画册',renji:'待机核心',cuihu:'粉笔教鞭',wangjin:'扩音喇叭',soldierboy:'战地吉他',dong:'灌篮重球',dashen:'残影手甲',onion:'催泪手稿',loushu:'攻略手柄',xiaogui:'节奏耳机',hezheng:'狂奔跑鞋',laofeng:'没收布袋'};
+const EXW={yanxia:'融雪剑',siling:'零点钟表',antibiotics:'灭菌图鉴',renji:'待机核心',cuihu:'粉笔教鞭',wangjin:'认父喇叭',soldierboy:'战地吉他',dong:'灌篮重球',dashen:'残影手甲',onion:'催泪手稿',loushu:'攻略手柄',xiaogui:'押韵耳机',hezheng:'狂奔跑鞋',laofeng:'没收布袋'};
 let MODE='classic';const grid=document.getElementById('grid');
 document.getElementById('mClassic').onclick=()=>{MODE='classic';document.getElementById('mClassic').style.borderColor='#e8c87a';document.getElementById('mBrawl').style.borderColor='#4a3826'};
 document.getElementById('mBrawl').onclick=()=>{MODE='brawl';document.getElementById('mBrawl').style.borderColor='#e8c87a';document.getElementById('mClassic').style.borderColor='#4a3826'};
@@ -156,7 +156,7 @@ else if(id==='siling'){v.slow=3;v.skCd+=1.5;u.en=Math.min(100,u.en+18);v.en=Math
 else if(id==='antibiotics'){shoot(u,v,18,95,[.85,.6,.58],true);zones.push({x:v.x,z:v.z,r:2,t:1.2,src:u,dst:v,paint:1})}
 else if(id==='renji'){u.charge=2.2;u.hp=Math.min(u.max,u.hp+45);banner('发呆中…下一发×2.2，别被打断')}
 else if(id==='cuihu'){v.silence=3;v.tag='点名·沉默';v.tagT=3}
-else if(id==='wangjin'){setTimeout(()=>{if(over)return;if(Math.random()<.5){v.stun=1.4;v.tag='震慑';v.tagT=1.4;u.hp=Math.min(u.max,u.hp+70);banner('震慑！')}else{u.hp-=55;burst(u.x,u.z,[.5,.5,.5],7,1.8,2);banner('翻车！喇叭冒烟')}},300)}
+else if(id==='wangjin'){setTimeout(()=>{if(over)return;if(Math.random()<.5){v.stun=1.4;v.tag='爸';v.tagT=1.4;u.hp=Math.min(u.max,u.hp+70);banner('震慑！')}else{u.hp-=55;burst(u.x,u.z,[.5,.5,.5],7,1.8,2);banner('翻车！喇叭冒烟')}},300)}
 else if(id==='soldierboy'){v.charm=3.5;v.tag='♪ 魅惑';v.tagT=3.5}
 else if(id==='dong'){const a=Math.atan2(v.x-u.x,v.z-u.z);u.vx=Math.sin(a)*24;u.vz=Math.cos(a)*24;setTimeout(()=>{if(Math.hypot(v.x-u.x,v.z-u.z)<3.2){dmg(u,v,95);v.vx=Math.sin(a)*17;v.vz=Math.cos(a)*17;if(Math.abs(v.x)>AW-2.5||Math.abs(v.z)>AD-2.5){v.stun=Math.max(v.stun,.5);banner('撞墙！')}}},180)}
 else if(id==='dashen'){for(let i=0;i<3;i++)setTimeout(()=>shoot(u,v,21,i===2?48:34,[.72,.68,.78],i===2),i*150)}
